@@ -3,6 +3,19 @@
 .sea { display: grid; grid-template: repeat(7, minmax(0, 1fr)) / repeat(7, minmax(0, 1fr)); gap: 3px; aspect-ratio: 1; padding: 5px; border: 2px solid var(--ink-fixed); border-radius: 18px; background: var(--deep); box-shadow: 0 4px 0 var(--ink-fixed); }
 .theirs { width: min(100%, 440px, 100vh - 186px); }
 .home { width: 128px; gap: 1.5px; padding: 3px; border-radius: 13px; }
+
+/* Before the first shot: one's own sea, large, and the ships to move in it. */
+.placing { display: none; flex-direction: column; align-items: center; gap: 12px; width: 100%; }
+.to-place .placing { display: flex; }
+.to-place .page > :not(.placing) { display: none; }
+.yard { width: min(100%, 440px, 100vh - 84px); }
+.yard .hull { z-index: 1; min-width: 0; padding: 0; touch-action: none; pointer-events: auto; cursor: grab; box-shadow: 0 2px 0 var(--ink-fixed); }
+.yard .hull.held { z-index: 4; opacity: 0.85; cursor: grabbing; box-shadow: 0 6px 0 rgb(14 33 72 / 0.35); }
+.yard .hull.bad { background: var(--alert); }
+.yard .square.drop { background: var(--honey); }
+.tools { display: flex; justify-content: center; gap: 12px; width: 100%; }
+.tools .k-btn { flex: 0 1 150px; }
+
 .square { position: relative; display: grid; place-items: center; min-width: 0; min-height: 0; padding: 0; border: 0; border-radius: 8px; background: var(--water); }
 .home .square { border-radius: 4px; }
 .mine .square[data-mark='']:active { background: var(--honey); }
@@ -36,4 +49,8 @@
   .under { flex-direction: column; align-items: center; gap: 9px; width: 132px; }
   .rest { flex: none; align-items: center; }
   .afloat { justify-content: center; }
+  .placing { flex-direction: row; justify-content: center; }
+  .yard { width: min(62%, 100vh - 28px); }
+  .tools { flex-direction: column; width: 132px; }
+  .tools .k-btn { flex: none; }
 }

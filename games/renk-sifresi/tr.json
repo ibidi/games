@@ -1,0 +1,23 @@
+{
+  "Pick four balls.": "Dört top seç.",
+  "You have tried that one.": "Bunu denemiştin.",
+  "Time ran out for {who}: balls were picked for them.": "{who} için süre doldu, toplar rastgele seçildi.",
+  "They are hiding their balls.": "Toplarını gizliyorlar.",
+  "Hide four balls for {who} to find.": "Dört top gizle, {who} bulmaya çalışacak.",
+  "{who} found your balls. One last guess!": "Toplarını {who} buldu. Son bir tahmin hakkın var!",
+  "{who} has one last guess.": "{who} için son bir tahmin hakkı var.",
+  "This is the last round.": "Bu son tur.",
+  "Theirs": "Rakibin topları",
+  "Yours": "Senin topların",
+  "Hide": "Gizle",
+  "Guess": "Dene",
+  "Delete": "Sil",
+  "Any four": "Rastgele dört top",
+  "Red": "Kırmızı",
+  "Yellow": "Sarı",
+  "Green": "Yeşil",
+  "Blue": "Mavi",
+  "Pink": "Pembe",
+  "White": "Beyaz",
+  "{right} in place, {near} elsewhere": "{right} yerinde, {near} başka yerde"
+}

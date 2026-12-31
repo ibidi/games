@@ -8,6 +8,7 @@
   "turnSeconds": 25,
   "about": { "tr": "Rakibin gemilerini bul ve batır.", "en": "Find their ships and sink them." },
   "how": [
+    { "tr": "Önce gemilerini yerleştir: sürükle, dokununca döner.", "en": "First place your ships: drag one to move it, tap it to turn it." },
     { "tr": "Büyük deniz rakibin. Bir kareye dokun, oraya atış yaparsın.", "en": "The large sea is theirs. Tap a square to fire at it." },
     { "tr": "Vurursan bir daha atarsın.", "en": "Hit a ship and you fire again." },
     { "tr": "Her karesi vurulan gemi batar. Gemiler birbirine değmez, çevresi açılır.", "en": "A ship hit on every square sinks. Ships never touch, so the water round it opens." },

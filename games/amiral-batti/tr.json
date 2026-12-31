@@ -1,4 +1,11 @@
 {
+  "Drag a ship to move it, tap it to turn it.": "Gemiyi sürükle, dokununca döner.",
+  "The ships are being placed.": "Gemiler yerleştiriliyor.",
+  "Place all five ships in your sea.": "Beş gemini de denizine yerleştir.",
+  "Ships may not touch each other.": "Gemiler birbirine değmesin.",
+  "Shuffle": "Karıştır",
+  "Ready": "Hazırım",
+  "Ship of {n}: turn it": "{n} karelik gemi: çevir",
   "Pick a square of their sea.": "Rakibin denizinden bir kare seç.",
   "You know what is there already.": "Orada ne olduğunu biliyorsun.",
   "Hit! Fire again.": "Vurdun! Bir daha at.",
