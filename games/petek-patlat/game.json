@@ -5,17 +5,15 @@
   "emoji": "🐝",
   "kind": "solo",
   "players": { "min": 1, "max": 1 },
-  "about": {
-    "tr": "8×8 petekte blokları yerleştir, satır ve sütunları patlat, seri yap.",
-    "en": "Place blocks on an 8×8 honeycomb, clear rows and columns, and chain combos."
-  },
+  "about": { "tr": "Parçaları peteğe yerleştir, satır ve sütunları patlat, seri yap.", "en": "Fit the pieces into the comb, clear its rows and columns, and keep the combo going." },
   "how": [
-    { "tr": "Tepsideki parçalardan birini sürükleyip tahtaya bırak.", "en": "Drag a piece from the tray onto the board." },
-    { "tr": "Bir satır ya da sütunu tamamen doldur; patlasın.", "en": "Fill a whole row or column and it clears." },
-    { "tr": "Üst üste temizlik seri yapar; bal damlaları nektar kazandırır.", "en": "Clears in a row build a combo; honey drops earn nectar." },
-    { "tr": "İki hat birlikte bomba, üç hat ışın doğurur; kavanoz dolunca Kovan Ateşi başlar.", "en": "Two lines make a bomb, three a beam; a full jar starts Hive Fever." },
-    { "tr": "Hamle kalmayınca tur biter; en yüksek puanı topla.", "en": "The round ends when no piece fits; go for the highest score." }
+    { "tr": "Alttaki üç parçadan birini sürükleyip peteğe bırak.", "en": "Drag one of the three pieces below onto the comb." },
+    { "tr": "Dolan satır ve sütun patlar. Arayı açmadan patlatırsan seri olur, puan katlanır.", "en": "A full row or column clears. Keep clearing without a long break: the combo grows, and the points with it." },
+    { "tr": "Parçan aynı renge değip beş kare olursa sürü onları da patlatır, sonra biraz dinlenir.", "en": "When your piece touches its own colour and makes five, the swarm clears them too, then rests for a while." },
+    { "tr": "İki hat birden bomba, üç hat ışın bırakır. Patlayınca başka kareleri de götürür.", "en": "Two lines at once leave a bomb, three a ray. When it clears, it takes other squares with it." },
+    { "tr": "Hedefin üstte yazar: hat ya da nektar. Nektar, bal damlalı kareden gelir.", "en": "Your goal is at the top: lines or nectar. Nectar comes from squares with a honey drop." },
+    { "tr": "Bal kavanozu dolunca dört hamle iki kat puan. Hiçbir parça sığmayınca tur biter.", "en": "A full honey jar doubles your points for four moves. The round ends when no piece fits." }
   ],
   "by": "tuxlover72",
-  "table": "paper"
+  "table": "teal"
 }
