@@ -1,370 +1,372 @@
-// Petek Patlat's screen: the board and its tray, and nothing else. Kampüse draws the title, the score, the best and
-// "How to play" around it. The screen plays the round itself (a solo game has no rules.ts) and reports the score.
+// The comb, the three pieces under it, and what the round asks for above it. A solo game: the round is played here, and Kampüse is told
+// the score. Nothing here runs between two moves, so a round that is left alone costs the phone nothing.
 import { connect } from '@kampuse/games-kit'
-import { canPlace, canPlaceAnywhere, findSingleGapCells, getClearPreview, goalOf, newGame, placePiece, seeded, type GameState } from './engine'
-import * as fx from './fx'
-import { block, boardFrame, honeyDrop, piece, round, setTheme, special, themeColors } from './render'
-import type { ShapeDef } from './shapes'
+import { SIZE, begin, colOf, fits, goalOf, place, rowOf, settle, type Piece, type Special, type Square, type State } from './engine'
 
 const kampuse = await connect()
-const watching = kampuse.watching
+const { t } = kampuse
 const calm = matchMedia('(prefers-reduced-motion: reduce)').matches
-const app = document.getElementById('app')!
+/** Between one wave and the next, and how long what is said stays. */
+const WAVE = 130
+const SAID = 850
 
-// The board's frame: a thin status strip (fever jar, level goal, combo) over a full-frame canvas.
-const canvas = document.createElement('canvas')
-canvas.className = 'petek-canvas'
-const strip = document.createElement('div')
-strip.className = 'petek-strip'
-const jar = document.createElement('div')
-jar.className = 'petek-jar'
-const feverBar = document.createElement('i')
-jar.append(feverBar)
-const goalEl = document.createElement('span')
-goalEl.className = 'k-chip k-num'
-const comboEl = document.createElement('span')
-comboEl.className = 'k-chip k-chip-honey'
-strip.append(jar, goalEl, comboEl)
-
-const overEl = document.createElement('div')
-overEl.className = 'petek-over'
-overEl.hidden = true
-const card = document.createElement('div')
-card.className = 'k-card petek-card'
-const titleEl = document.createElement('h2')
-titleEl.className = 'k-title'
-const scoreEl = document.createElement('b')
-scoreEl.className = 'k-num petek-big'
-const statsEl = document.createElement('p')
-statsEl.className = 'petek-stats'
-const againBtn = document.createElement('button')
-againBtn.type = 'button'
-againBtn.className = 'k-btn k-btn-honey'
-card.append(titleEl, scoreEl, statsEl, againBtn)
-overEl.append(card)
-app.replaceChildren(canvas, strip, overEl)
-
-const g = canvas.getContext('2d')!
-
-/** Reads the theme's colours for the canvas: they change with the hour on campus (day, dawn, dusk, night). */
-function refreshTheme() {
-  const cs = getComputedStyle(document.documentElement)
-  const v = (name: string, fallback: string) => cs.getPropertyValue(name).trim() || fallback
-  setTheme({ ink: v('--ink', '#0e2148'), board: v('--surface-2', '#e4eaf4'), cell: v('--card', '#ffffff'), text: v('--text', '#0e2148'), honey: v('--honey', '#ffc233') })
+const div = (name: string, ...kids: (Node | string)[]) => {
+  const el = document.createElement('div')
+  el.className = name
+  el.append(...kids)
+  return el
 }
 
-// Kept in memory only: the game stores nothing in the browser.
-let rng = seeded((Math.random() * 2 ** 32) >>> 0)
-let state: GameState = newGame(rng)
-let clock = 0, last = 0, frame = 0, warmth = 0
-let reported = false, hinted = false, paused = false, hostPaused = false
-let drag: { id: number; slot: number; x: number; y: number; touch: boolean; at: number } | null = null
-let back: { slot: number; x: number; y: number; at: number } | null = null
-let squash = new Map<number, number>()
-let endAt = 0
-let W = 0, H = 0, cell = 0, bx = 0, by = 0, trayY = 0
-
-function resize() {
-  drag = null
-  back = null
-  fx.clear()
-  const dpr = Math.min(window.devicePixelRatio || 1, 2)
-  W = window.innerWidth; H = window.innerHeight
-  canvas.width = Math.round(W * dpr)
-  canvas.height = Math.round(H * dpr)
-  g.setTransform(dpr, 0, 0, dpr, 0, 0)
-  const top = strip.getBoundingClientRect().bottom + 10
-  cell = Math.floor(Math.min(Math.min(W, 520) - 28, Math.max(160, H - top) * 0.7) / 8)
-  bx = (W - cell * 8) / 2
-  by = top
-  trayY = by + cell * 8 + 16
-  refreshTheme()
+const SVG = 'http://www.w3.org/2000/svg'
+const PICTURES: Record<Special | 'honey', string> = {
+  bomb: 'M10.5 8.5a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13ZM14 9l2-3q1.500-2 4.500-1.500',
+  row: 'M2 12 8 5.500V9.500h8V5.500L22 12l-6 6.500v-4H8v4Z',
+  column: 'M12 2 5.500 8H9.500v8H5.500L12 22l6.500-6h-4V8h4Z',
+  queen: 'M3 19V7.500l5 4L12 4.500l4 7 5-4V19Z',
+  honey: 'M12 2.500c3.500 4.500 6 7.800 6 11.500a6 6 0 0 1-12 0c0-3.700 2.500-7 6-11.500Z',
 }
-const home = (slot: number) => ({ x: bx + (cell * 8 * (slot + 0.5)) / 3, y: trayY + (H - trayY) / 2 })
-const small = () => Math.min(cell * 0.54, (H - trayY) / 5.2)
-
-/** Where the dragged piece is drawn, and the board square it would snap to. */
-function target() {
-  if (!drag) return null
-  const shape = state.tray[drag.slot].shape!
-  const lift = drag.touch ? Math.min(Math.max(cell * 1.65, 72), cell * 2.2) : 0
-  const cx = drag.x
-  const cy = Math.max(drag.y - lift, (shape.rows * cell) / 2)
-  const c = (cx - (shape.cols * cell) / 2 - bx) / cell
-  const r = (cy - (shape.rows * cell) / 2 - by) / cell
-  const near: { row: number; col: number; d: number }[] = []
-  for (const dr of [-1, 0, 1])
-    for (const dc of [-1, 0, 1]) {
-      const row = Math.round(r) + dr, col = Math.round(c) + dc
-      const d = Math.hypot(row - r, col - c)
-      if (((!dr && !dc) || d <= 0.6) && canPlace(state.board, shape, row, col)) near.push({ row, col, d })
-    }
-  return { shape, cx, cy, spot: near.sort((a, b) => a.d - b.d)[0] ?? null }
+const picture = (name: Special | 'honey') => {
+  const svg = document.createElementNS(SVG, 'svg')
+  const path = document.createElementNS(SVG, 'path')
+  svg.setAttribute('viewBox', '0 0 24 24')
+  svg.setAttribute('class', `picture ${name}`)
+  path.setAttribute('d', PICTURES[name])
+  svg.append(path)
+  return svg
 }
 
-/** The first move's wordless guide: a ghost of a piece gliding onto the board. */
-function hint() {
-  const slot = state.tray.findIndex((t) => t.shape && canPlaceAnywhere(state.board, t.shape))
-  if (hinted || watching || drag || state.piecesPlaced || slot < 0) return
-  const shape: ShapeDef = state.tray[slot].shape!
-  const from = home(slot)
-  const to = { x: bx + cell * (Math.floor((8 - shape.cols) / 2) + shape.cols / 2), y: by + cell * (Math.floor((8 - shape.rows) / 2) + shape.rows / 2) }
-  const k = (clock % 1800) / 1800
-  const e = 1 - (1 - k) ** 3
-  const x = from.x + (to.x - from.x) * e, y = from.y + (to.y - from.y) * e
-  piece(g, shape, x, y, small() + (cell - small()) * e, clock, undefined, 0.45 * Math.sin(Math.PI * k))
-  g.save()
-  g.strokeStyle = themeColors().text; g.globalAlpha = 0.85; g.lineWidth = 3
-  g.beginPath(); g.arc(x, y, 13, 0, Math.PI * 2); g.stroke()
-  g.restore()
+const block = (square: Square) => {
+  const el = div('block')
+  el.dataset.colour = String(square.colour)
+  if (square.special) el.append(picture(square.special))
+  else if (square.honey) el.append(picture('honey'))
+  return el
 }
 
-function draw(dt: number) {
-  warmth += (Math.min(1, state.combo / 5) - warmth) * Math.min(1, dt * 2.5)
-  g.clearRect(0, 0, W, H)
-  const tc = themeColors()
-  const t = target()
-  const carried = drag ? state.tray[drag.slot].drop : undefined
-  const preview = t?.spot ? getClearPreview(state, t.shape, t.spot.row, t.spot.col, carried) : null
-  const pulse = calm ? 0.5 : 0.5 + 0.5 * Math.sin((clock / 1000) * Math.PI * 3.6)
-  const fade = endAt ? Math.min(1, (clock - endAt) / 850) : 0
-  g.save()
-  const [ox, oy] = fx.offset(clock, dt)
-  g.translate(ox, oy)
-  boardFrame(g, bx, by, cell, state.combo >= 3 ? 16 + 20 * pulse : 0)
-  state.board.forEach((line, r) => line.forEach((color, c) => {
-    if (!color) return
-    const at = squash.get(r * 8 + c)
-    const k = at === undefined ? 1 : Math.min(1, (clock - at) / 130)
-    const s = k >= 1 ? 1 : k < 0.5 ? 1.1 - 0.32 * k : 0.94 + 0.12 * (k - 0.5)
-    block(g, bx + c * cell, by + r * cell, cell, color, 1, s, k >= 1 ? 1 : 2 - s)
-  }))
-  for (const i of state.drops) honeyDrop(g, bx + (i % 8) * cell + cell / 2, by + Math.floor(i / 8) * cell + cell / 2, cell * 0.17, clock)
-  const marks: { x: number; y: number; row: number; col: number }[] = []
-  state.specials.forEach((line, row) => line.forEach((type, col) => {
-    if (!type) return
-    const x = bx + (col + 0.5) * cell, y = by + (row + 0.5) * cell
-    special(g, x, y, cell, type, calm ? 0 : clock)
-    marks.push({ x, y, row, col })
-  }))
-  // Two specials that can reach each other crackle.
-  g.strokeStyle = 'rgba(251,191,36,.6)'; g.lineWidth = 1.5
-  marks.forEach((a, i) => marks.slice(i + 1).forEach((b) => {
-    if (a.row !== b.row && a.col !== b.col && (Math.abs(a.row - b.row) > 1 || Math.abs(a.col - b.col) > 1)) return
-    g.beginPath(); g.moveTo(a.x, a.y)
-    g.lineTo((a.x + b.x) / 2 + (calm ? 0 : Math.sin(clock / 40) * 4), (a.y + b.y) / 2 + (calm ? 0 : Math.cos(clock / 53) * 4))
-    g.lineTo(b.x, b.y); g.stroke()
-  }))
-  for (const gap of findSingleGapCells(state.board)) {
-    const x = bx + gap.col * cell + cell / 2, y = by + gap.row * cell + cell / 2
-    const glow = g.createRadialGradient(x, y, 1, x, y, cell * 0.55)
-    glow.addColorStop(0, `rgba(253,230,138,${0.3 + 0.45 * pulse})`); glow.addColorStop(1, 'rgba(245,158,11,0)')
-    g.fillStyle = glow
-    g.fillRect(x - cell / 2, y - cell / 2, cell, cell)
-  }
-  if (t?.spot) for (const c of t.shape.cells) block(g, bx + (t.spot.col + c.col) * cell, by + (t.spot.row + c.row) * cell, cell, t.shape.color, 0.42)
-  if (preview?.previewClearPoints) {
-    g.save()
-    g.shadowColor = tc.honey; g.shadowBlur = 12
-    g.strokeStyle = tc.honey; g.lineWidth = 3
-    g.setLineDash([cell * 0.8, cell * 0.25]); g.lineDashOffset = -clock / 18
-    g.fillStyle = `rgba(251,191,36,${0.2 + 0.16 * pulse})`
-    const lines = [...preview.rows.map((r) => [bx, by + r * cell, cell * 8, cell]), ...preview.cols.map((c) => [bx + c * cell, by, cell, cell * 8])]
-    for (const [x, y, lw, lh] of lines) { round(g, x, y, lw, lh, cell * 0.22); g.fill(); g.stroke() }
-    g.restore()
-    // Everything the move would take: cluster, blast areas, the queen's colour.
-    g.fillStyle = `rgba(253,230,138,${0.25 + 0.2 * pulse})`
-    for (const c of preview.waves.flatMap((v) => v.clearedCells)) { round(g, bx + c.col * cell + 2, by + c.row * cell + 2, cell - 4, cell - 4, cell * 0.2); g.fill() }
-    const x = preview.cols.length ? bx + (preview.cols[0] + 0.5) * cell : bx + cell * 4
-    const y = preview.rows.length ? by + (preview.rows[0] + 0.5) * cell : by + cell * 4
-    const note = preview.waves.length > 1 ? kampuse.t('Chain x{n}', { n: preview.waves.length }) : preview.nextCombo > 1 ? kampuse.t('Combo x{n}', { n: preview.nextCombo }) : ''
-    const gain = `+${(t!.shape.cellCount + preview.previewClearPoints + preview.nectar) * (state.feverMovesLeft ? 2 : 1)}${note ? `  ${note}!` : ''}`
-    const lx = Math.min(bx + cell * 6, Math.max(bx + cell * 2, x)), ly = y + 7
-    g.font = '900 20px system-ui, sans-serif'; g.textAlign = 'center'; g.lineJoin = 'round'
-    g.lineWidth = 5; g.strokeStyle = tc.cell; g.strokeText(gain, lx, ly)
-    g.fillStyle = tc.text; g.fillText(gain, lx, ly)
-  }
-  if (fade) { g.save(); g.globalAlpha = 0.55 * fade; g.fillStyle = tc.ink; g.fillRect(bx, by, cell * 8, cell * 8); g.restore() }
-  fx.draw(g, clock, dt, cell, calm)
-  g.restore()
-  if (state.feverMovesLeft) {
-    g.save()
-    g.shadowColor = tc.honey; g.shadowBlur = 22 + 10 * pulse
-    g.strokeStyle = tc.honey; g.lineWidth = 5
-    round(g, bx - 11, by - 11, cell * 8 + 22, cell * 8 + 22, 18); g.stroke()
-    g.restore()
-  }
-  if (!calm && state.combo >= 5 && Math.random() < 0.25) fx.spark(bx + Math.random() * cell * 8, by + cell * 8 + 8, Math.random() < 0.5 ? '#FBBF24' : '#FB923C', false)
-  state.tray.forEach(({ shape, drop }, i) => {
-    if (!shape || drag?.slot === i || back?.slot === i) return
-    const { x, y } = home(i)
-    piece(g, shape, x, y, small(), clock, drop, canPlaceAnywhere(state.board, shape) ? 1 : 0.35)
+// ---------- the board ----------
+
+const area = (row: number, col: number, rows = 1, cols = 1) => `${row + 1} / ${col + 1} / span ${rows} / span ${cols}`
+const cells = Array.from({ length: SIZE * SIZE }, (_, at) => {
+  const cell = div('k-cell')
+  cell.style.gridArea = area(rowOf(at), colOf(at))
+  return cell
+})
+const gain = div('gain k-chip k-chip-honey k-num')
+gain.hidden = true
+const comb = div('k-board comb', ...cells, gain)
+comb.setAttribute('aria-label', t('Board'))
+const blocks = new Map<number, HTMLElement>()
+
+const goalChip = div('k-chip k-num')
+const jarFill = div('jar-fill')
+const jarSays = div('jar-says')
+const jar = div('jar', jarFill, jarSays)
+const swarmChip = div('k-chip k-num')
+const comboChip = div('k-chip k-chip-honey k-num')
+const slots = [0, 1, 2].map((n) => {
+  const slot = div('slot')
+  slot.dataset.slot = String(n)
+  return slot
+})
+const said = div('said')
+const tray = div('tray', ...slots)
+const page = div('page', div('top', goalChip, jar, swarmChip, comboChip), div('middle', comb, said), tray)
+document.getElementById('app')!.append(page)
+
+let state: State = begin(Math.random)
+/** The pieces as they are drawn, by slot. */
+let pieces: (HTMLElement | null)[] = [null, null, null]
+
+const pieceOf = ({ shape, colour, honey }: Piece) => {
+  const el = div('piece')
+  el.style.setProperty('--rows', String(shape.rows))
+  el.style.setProperty('--cols', String(shape.cols))
+  shape.squares.forEach(([row, col], i) => {
+    const square = block({ colour, honey: i === honey })
+    square.style.gridArea = area(row, col)
+    el.append(square)
   })
-  if (back) {
-    const k = Math.min(1, (clock - back.at) / 150)
-    const e = 1 + 2.7 * (k - 1) ** 3 + 1.7 * (k - 1) ** 2
-    const to = home(back.slot)
-    const { shape, drop } = state.tray[back.slot]
-    piece(g, shape!, back.x + (to.x - back.x) * e, back.y + (to.y - back.y) * e, cell + (small() - cell) * k, clock, drop)
-    if (k === 1) back = null
-  }
-  if (t) piece(g, t.shape, t.cx, t.cy, small() + (cell * 0.98 - small()) * Math.min(1, (clock - drag!.at) / 90), clock, carried, 1, true)
-  hint()
+  return el
 }
 
-let shownGoal = '', shownCombo = '', shownFever = -1
-function hud() {
-  const goal = goalOf(state.level)
-  const goalText = `${kampuse.t('Level {n}', { n: state.level })} · ${state.goal}/${goal.need} ${kampuse.t(goal.type === 'lines' ? 'lines' : 'nectar')}${state.clusterRest ? ` 🐝 ${state.clusterRest}` : ''}`
-  if (goalText !== shownGoal) goalEl.textContent = shownGoal = goalText
-  const comboText = state.combo ? kampuse.t('Combo x{n}', { n: state.combo }) : ''
-  if (comboText !== shownCombo) { comboEl.textContent = shownCombo = comboText; comboEl.hidden = !comboText }
-  const fever = state.feverMovesLeft ? state.feverMovesLeft * 25 : state.feverCharge
-  if (fever !== shownFever) { feverBar.style.width = `${shownFever = fever}%` }
+function drawTray(fresh: boolean) {
+  state.tray.forEach((piece, n) => {
+    if (fresh || !piece) {
+      pieces[n]?.remove()
+      pieces[n] = piece ? pieceOf(piece) : null
+      if (pieces[n]) slots[n].append(pieces[n])
+      pieces[n]?.classList.add('k-pop')
+    }
+    slots[n].classList.toggle('stuck', !!piece && !fits(state.board, piece.shape))
+  })
 }
 
-function loop(now: number) {
-  if (paused) return
-  const dt = last ? Math.min((now - last) / 1000, 0.05) : 0
-  last = now
-  clock += dt * 1000
-  hud()
-  draw(dt)
-  frame = requestAnimationFrame(loop)
+function drawTop() {
+  const { what, need } = goalOf(state.level)
+  goalChip.textContent = `${t('Level {n}', { n: state.level })} · ${t(what === 'lines' ? '{n}/{need} lines' : '{n}/{need} nectar', { n: state.goal, need })}`
+  jar.classList.toggle('burning', state.fever > 0)
+  jarFill.style.width = `${state.fever ? state.fever * 25 : state.jar}%`
+  jarSays.textContent = state.fever ? `×2 · ${state.fever}` : ''
+  jar.setAttribute('aria-label', state.fever ? t('Hive Fever') : t('Honey jar'))
+  comb.classList.toggle('burning', state.fever > 0)
+  swarmChip.textContent = state.rest ? `🐝 ${state.rest}` : '🐝'
+  swarmChip.classList.toggle('k-chip-honey', !state.rest)
+  swarmChip.classList.toggle('resting', state.rest > 0)
+  comboChip.textContent = t('Combo ×{n}', { n: state.combo })
+  comboChip.hidden = !state.combo
 }
 
-function over() {
-  if (reported) return
-  reported = true
-  endAt = clock
-  kampuse.score(state.score, true)
-  kampuse.sound('bad')
-  titleEl.textContent = kampuse.t('No Moves Left!')
-  scoreEl.textContent = String(state.score)
-  statsEl.textContent = [
-    `${kampuse.t('Best Move')}: +${state.bestMoveDelta}`,
-    `${kampuse.t('Max Chain')}: ${state.maxChain}`,
-    kampuse.t('Level {n}', { n: state.level }),
-    `${kampuse.t('Max Combo')}: ${state.maxCombo}`,
-    `${kampuse.t('Lines Cleared')}: ${state.totalLinesCleared}`,
-    `${kampuse.t('Placed')}: ${state.piecesPlaced}`,
-  ].join('\n')
-  againBtn.textContent = kampuse.t('Play Again')
-  overEl.hidden = false
+// ---------- what a move does ----------
+
+let timers: number[] = []
+const later = (ms: number, what: () => void) => timers.push(window.setTimeout(what, ms))
+/** Something that shows for a moment and is gone. */
+const flash = (el: HTMLElement, to: HTMLElement, wait: number, ms: number) => {
+  el.style.setProperty('--wait', `${wait}ms`)
+  to.append(el)
+  setTimeout(() => el.remove(), wait + ms)
 }
 
-function restart() {
-  rng = seeded((Math.random() * 2 ** 32) >>> 0)
-  state = newGame(rng)
-  endAt = 0
-  reported = false
-  squash = new Map()
-  back = null
-  fx.clear()
-  overEl.hidden = true
-  kampuse.score(0)
+const RANKS = [t('Clean!'), t('Double!'), t('Triple!'), t('Superb!'), t('On fire!'), t('Unreal!')]
+/** What is said over the board, one after the other. */
+function say(lines: [string, string?][], wait: number) {
+  lines.forEach(([title, more], i) =>
+    later(wait + i * SAID, () => {
+      const words = div('words k-card', div('k-title', title))
+      if (more) words.append(div('more k-num', more))
+      said.replaceChildren(words)
+      if (i === lines.length - 1) later(SAID, () => said.replaceChildren())
+    }),
+  )
 }
 
-function release() {
-  const t = target()!
-  const slot = drag!.slot
-  drag = null
-  const out = t.spot ? placePiece(state, slot, t.spot.row, t.spot.col, rng) : null
-  if (!out?.valid) {
-    back = { slot, x: t.cx, y: t.cy, at: clock }
-    kampuse.sound('bad')
-    return
-  }
-  state = out.state
+function put(slot: number, row: number, col: number) {
+  const piece = state.tray[slot]
+  const move = place(state, slot, row, col, Math.random)
+  if (!piece || !move) return false
+  timers.forEach(clearTimeout)
+  timers = []
+  said.replaceChildren()
+  state = move.state
   kampuse.score(state.score)
   kampuse.sound('place')
-  squash = new Map(out.placedCells.map((c) => [c.row * 8 + c.col, clock]))
-  const mx = bx + (t.spot!.col + t.shape.cols / 2) * cell, my = by + (t.spot!.row + t.shape.rows / 2) * cell
-  fx.ring(mx, my, clock, cell * 1.3)
-  for (let i = 0; i < (calm ? 0 : 7); i++) fx.spark(mx, my, '#FDE68A', false)
-  const n = out.clearedRows.length + out.clearedCols.length
-  if (out.waves.length) {
-    fx.hush()
-    const start = clock + (!calm && (n >= 2 || state.combo >= 2) ? 55 : 0)
-    const mid = (c: { row: number; col: number }) => [bx + (c.col + 0.5) * cell, by + (c.row + 0.5) * cell]
-    const later = (i: number, play: () => void) => setTimeout(play, i * 85)
-    const names = [kampuse.t('Clean!'), kampuse.t('Double!'), kampuse.t('Triple!'), kampuse.t('Superb!'), kampuse.t('On Fire!'), kampuse.t('UNREAL!')]
-    out.waves.forEach((wave, i) => {
-      const at = start + i * 85
-      for (const c of wave.clearedCells) {
-        const [x, y] = mid(c)
-        fx.die(x - cell / 2, y - cell / 2, c.color, at + (i ? 0 : (Math.hypot(x - mx, y - my) / cell) * 22))
-        if (wave.kind === 'fever' || wave.kind === 'waterfall') fx.bolt(bx + cell * 4, by - 8, x, y, at)
-      }
-      if (i || n >= 2 || state.combo >= 3) { if (!calm) fx.shake(at, 0.5 + i * 0.12) }
-      if (i || n >= 2) fx.ring(bx + cell * 4, by + cell * 4, at, cell * (3 + i), 6, 420)
-      later(i, () => kampuse.sound(i ? 'pop' : 'good'))
-      if (wave.kind === 'fever') { fx.label(kampuse.t('Hive Fever! x2'), bx + cell * 4, by + cell * 1.4, at, 30); later(i, () => kampuse.sound('good')) }
-      if (wave.kind === 'waterfall') {
-        fx.label(kampuse.t('Honey Cascade!'), bx + cell * 4, by + cell * 5.6, at, 30)
-        fx.label(kampuse.t('Level {n}!', { n: state.level }), bx + cell * 4, by + cell * 6.6, at + 200, 28)
-        later(i, () => kampuse.sound('good'))
-      }
-      for (const sp of wave.kind === 'special' ? out.waves[i - 1].specialTriggers : []) {
-        const [x, y] = mid(sp)
-        if (sp.type === 'beam_h') fx.beam(bx, y - cell / 2, cell * 8, cell, at)
-        if (sp.type === 'beam_v') fx.beam(x - cell / 2, by, cell, cell * 8, at)
-        if (sp.type === 'queen') for (const c of wave.clearedCells) fx.bolt(x, y, ...(mid(c) as [number, number]), at)
-        if (sp.type === 'bomb') fx.ring(x, y, at, cell * 2.4, 8, 300)
-        later(i, () => kampuse.sound(sp.type === 'queen' ? 'good' : 'pop'))
-      }
-      if (wave.nectar) {
-        fx.label(kampuse.t('Nectar! +{n}', { n: wave.nectar * 40 }), bx + cell * 4, by + cell * 2.4, at, 28)
-        for (let k = 0; k < 18; k++) { const [x, y] = mid(wave.clearedCells[0]); fx.spark(x, y, '#FFF3B0', k < 12) }
-        later(i, () => kampuse.sound('pop'))
-      }
-    })
-    const cx = bx + cell * 4, cy = by + cell * 3.6
-    const rank = Math.min(6, Math.max(n, out.waves.length, state.combo, 1))
-    fx.label(names[rank - 1], cx, cy, start, 36)
-    fx.label(`+${out.totalDelta}`, cx, cy + 40, start + 80, 28)
-    if (out.clusterSize) { fx.label(kampuse.t('Cluster!'), cx, cy - 44, start, 28); later(0, () => kampuse.sound('pop')) }
-    if (out.waves.length > 1) fx.label(kampuse.t('Chain x{n}', { n: out.waves.length }), cx, cy + 74, start + (out.waves.length - 1) * 85, 26)
-    if (out.allClear) { fx.label(kampuse.t('Clear Hive! +300'), cx, cy + 108, start + 200, 24); later(0, () => kampuse.sound('good')) }
+  move.placed.forEach((at, i) => {
+    const el = block({ colour: piece.colour, honey: i === piece.honey })
+    el.classList.add('set')
+    cells[at].append(el)
+    blocks.set(at, el)
+  })
+
+  const middle = [row + piece.shape.rows / 2 - 0.5, col + piece.shape.cols / 2 - 0.5]
+  move.waves.forEach((wave, i) => {
+    const wait = 60 + i * WAVE
+    for (const at of wave.gone) {
+      const el = blocks.get(at)
+      blocks.delete(at)
+      const own = i ? 0 : Math.round(Math.hypot(rowOf(at) - middle[0], colOf(at) - middle[1]) * 16)
+      el?.classList.add('gone')
+      el?.style.setProperty('--wait', `${wait + own}ms`)
+      setTimeout(() => el?.remove(), wait + own + 300)
+    }
+    for (const { at, special } of wave.fired) {
+      const what = div(special === 'bomb' ? 'blast' : special === 'queen' ? 'blast wide' : 'ray')
+      const near = [Math.max(0, rowOf(at) - 1), Math.max(0, colOf(at) - 1)]
+      what.style.gridArea =
+        special === 'row' ? area(rowOf(at), 0, 1, SIZE) : special === 'column' ? area(0, colOf(at), SIZE)
+        : special === 'queen' ? area(0, 0, SIZE, SIZE)
+        : area(near[0], near[1], Math.min(SIZE - 1, rowOf(at) + 1) - near[0] + 1, Math.min(SIZE - 1, colOf(at) + 1) - near[1] + 1)
+      flash(what, comb, wait + WAVE, 320)
+    }
+    later(wait, () => kampuse.sound(i ? 'pop' : 'good'))
+  })
+  const end = 60 + move.waves.length * WAVE
+  for (const at of move.born) {
+    const el = block(state.board[at]!)
+    el.classList.add('born')
+    el.style.setProperty('--wait', `${end + 60}ms`)
+    cells[at].append(el)
+    blocks.set(at, el)
   }
-  if (state.gameOver) over()
+
+  if (move.waves.length) {
+    kampuse.buzz()
+    const rank = RANKS[Math.min(RANKS.length, Math.max(move.n, move.waves.length, state.combo, 1)) - 1]
+    const more = [`+${move.points}`, move.waves.length > 1 ? t('Chain ×{n}', { n: move.waves.length }) : ''].filter(Boolean).join(' · ')
+    const lines: [string, string?][] = []
+    // A line on its own says only what it gave, where it was: the board stays in sight.
+    if (move.empty || move.swarm.length || move.n > 1 || move.waves.length > 1) lines.push([move.empty ? t('Spotless hive!') : move.swarm.length ? t('Swarm!') : rank, more])
+    else {
+      const plus = div('plus k-chip k-chip-honey k-num', more)
+      plus.style.gridArea = area(move.rows[0] ?? row, 0, 1, SIZE)
+      flash(plus, comb, 60, 800)
+    }
+    if (move.feverCame) lines.push([t('Hive Fever'), t('Double points for {n} moves', { n: state.fever })])
+    if (move.levelDone) lines.push([t('Level {n}', { n: state.level }), t(goalOf(state.level).what === 'lines' ? 'Now: {n} lines' : 'Now: {n} nectar', { n: goalOf(state.level).need })])
+    say(lines, 60)
+  }
+  if (!calm && move.waves.length > 1) {
+    comb.classList.remove('k-shake')
+    void comb.offsetWidth
+    comb.classList.add('k-shake')
+  }
+  drawTray(move.dealt)
+  drawTop()
+  if (state.over) finish(end + 700)
+  return true
 }
 
-canvas.addEventListener('pointerdown', (e) => {
-  if (watching || paused || drag || state.gameOver) return
-  hinted = true
-  const slot = Math.min(2, Math.max(0, Math.floor((e.clientX - bx) / ((cell * 8) / 3))))
-  if (e.clientY < trayY || !state.tray[slot].shape) return
-  back = null
-  drag = { id: e.pointerId, slot, x: e.clientX, y: e.clientY, touch: e.pointerType === 'touch', at: clock }
-  canvas.setPointerCapture(e.pointerId)
-  kampuse.sound('take')
+// ---------- a piece in the hand ----------
+
+type Held = { slot: number; piece: Piece; el: HTMLElement; id: number; touch: boolean; step: number; left: number; top: number; to: { row: number; col: number } | null }
+let held: Held | null = null
+
+function aim(to: Held['to']) {
+  if (!held || (held.to?.row === to?.row && held.to?.col === to?.col)) return
+  held.to = to
+  for (const cell of cells) {
+    cell.classList.remove('ghost', 'going')
+    delete cell.dataset.colour
+  }
+  gain.hidden = true
+  const move = to && settle(state, held.piece, to.row, to.col)
+  if (!move) return
+  for (const at of move.placed) {
+    cells[at].classList.add('ghost')
+    cells[at].dataset.colour = String(held.piece.colour)
+  }
+  if (!move.waves.length) return
+  for (const wave of move.waves) for (const at of wave.gone) cells[at].classList.add('going')
+  const more = move.waves.length > 1 ? t('Chain ×{n}', { n: move.waves.length }) : move.combo > 1 ? t('Combo ×{n}', { n: move.combo }) : ''
+  gain.textContent = [`+${move.points * (state.fever ? 2 : 1)}`, more].filter(Boolean).join(' · ')
+  // On the line it is for, and over the piece only where there is no other place.
+  gain.style.gridArea = area(move.rows[0] ?? Math.max(0, rowOf(move.placed[0]) - 1), 0, 1, SIZE)
+  gain.hidden = false
+}
+
+function carry(x: number, y: number) {
+  if (!held) return
+  const { piece: { shape }, step, touch, el } = held
+  // Under a finger nothing is seen: the piece hangs above it.
+  const left = x - (shape.cols * step) / 2
+  const top = y - (touch ? shape.rows * step + 34 : (shape.rows * step) / 2)
+  el.style.translate = `${left}px ${top}px`
+  const [row, col] = [(top - held.top) / step, (left - held.left) / step]
+  const near = [-1, 0, 1]
+    .flatMap((r) => [-1, 0, 1].map((c) => ({ row: Math.round(row) + r, col: Math.round(col) + c })))
+    .map((to) => ({ ...to, off: Math.hypot(to.row - row, to.col - col) }))
+    .filter((to) => to.off <= 0.75 && settle(state, held!.piece, to.row, to.col))
+    .sort((a, b) => a.off - b.off)[0]
+  aim(near ?? null)
+}
+
+function letGo(done: boolean) {
+  if (!held) return
+  const { slot, el, to } = held
+  aim(null)
+  held = null
+  if (done && to) {
+    el.remove()
+    pieces[slot] = null
+    if (put(slot, to.row, to.col)) return
+  }
+  // Back to its place, from where it was.
+  const from = el.getBoundingClientRect()
+  el.classList.remove('held')
+  el.style.translate = ''
+  el.style.removeProperty('--s')
+  slots[slot].append(el)
+  pieces[slot] = el
+  const at = el.getBoundingClientRect()
+  if (!calm) el.animate([{ transform: `translate(${from.left - at.left}px, ${from.top - at.top}px) scale(${from.width / at.width})`, transformOrigin: '0 0' }, { transform: 'none', transformOrigin: '0 0' }], { duration: 170, easing: 'ease-out' })
+}
+
+slots.forEach((slot, n) => {
+  slot.onpointerdown = (e) => {
+    const piece = state.tray[n]
+    const el = pieces[n]
+    if (held || !piece || !el || state.over || kampuse.watching) return
+    hint?.remove()
+    hint = null
+    const first = cells[0].getBoundingClientRect()
+    const step = cells[1].getBoundingClientRect().left - first.left
+    held = { slot: n, piece, el, id: e.pointerId, touch: e.pointerType !== 'mouse', step, left: first.left, top: first.top, to: null }
+    slot.setPointerCapture(e.pointerId)
+    el.classList.remove('k-pop')
+    el.classList.add('held')
+    el.style.setProperty('--s', `${first.width}px`)
+    page.append(el)
+    carry(e.clientX, e.clientY)
+    kampuse.sound('take')
+  }
+  slot.onpointermove = (e) => {
+    if (held?.id === e.pointerId) carry(e.clientX, e.clientY)
+  }
+  slot.onpointerup = (e) => {
+    if (held?.id === e.pointerId) letGo(true)
+  }
+  slot.onpointercancel = (e) => {
+    if (held?.id === e.pointerId) letGo(false)
+  }
 })
-canvas.addEventListener('pointermove', (e) => { if (drag?.id === e.pointerId) Object.assign(drag, { x: e.clientX, y: e.clientY }) })
-canvas.addEventListener('pointerup', (e) => { if (drag?.id === e.pointerId) { Object.assign(drag, { x: e.clientX, y: e.clientY }); release() } })
-canvas.addEventListener('pointercancel', (e) => { if (drag?.id === e.pointerId) drag = null })
+addEventListener('resize', () => letGo(false))
 
-function pause() {
-  paused = true
-  drag = null
-  cancelAnimationFrame(frame)
-}
-function resume() {
-  if (!paused || hostPaused || document.hidden) return
-  paused = false
-  last = 0
-  frame = requestAnimationFrame(loop)
-}
-kampuse.on('pause', () => { hostPaused = true; pause() })
-kampuse.on('resume', () => { hostPaused = false; resume() })
-kampuse.on('time', () => refreshTheme())
-document.addEventListener('visibilitychange', () => (document.hidden ? pause() : resume()))
-window.addEventListener('blur', () => (drag = null))
-window.addEventListener('resize', resize)
-againBtn.addEventListener('click', restart)
+// ---------- a round's beginning and end ----------
 
-canvas.setAttribute('aria-label', kampuse.t('Game board'))
-kampuse.score(0)
-resize()
-hud()
-if (!paused) frame = requestAnimationFrame(loop)
+/** Before the first move, a hand shows it once and again: a piece, from the tray to the board. */
+let hint: HTMLElement | null = null
+function show() {
+  const n = state.tray.findIndex((piece) => piece)
+  const el = pieces[n]
+  const piece = state.tray[n]
+  if (kampuse.watching || !el || !piece) return
+  const [from, to] = [slots[n].getBoundingClientRect(), comb.getBoundingClientRect()]
+  hint = div('hint', pieceOf(piece), div('hand', '👆'))
+  hint.style.left = `${from.left + from.width / 2}px`
+  hint.style.top = `${from.top + from.height / 2}px`
+  hint.style.setProperty('--dx', `${to.left + to.width / 2 - from.left - from.width / 2}px`)
+  hint.style.setProperty('--dy', `${to.top + to.height / 2 - from.top - from.height / 2}px`)
+  page.append(hint)
+}
+
+function finish(wait: number) {
+  kampuse.score(state.score, true)
+  later(wait, () => {
+    kampuse.sound('bad')
+    const again = document.createElement('button')
+    again.className = 'k-btn k-btn-honey'
+    again.textContent = t('Play again')
+    again.onclick = () => {
+      end.remove()
+      start()
+    }
+    const fact = (name: string, value: string) => div('fact', div('fact-name', name), div('k-num', value))
+    const end = div(
+      'end',
+      div(
+        'k-card k-pop',
+        div('k-title', t('No moves left')),
+        div('total k-num', String(state.score)),
+        fact(t('Best move'), `+${state.best.move}`),
+        fact(t('Longest combo'), `×${state.best.combo}`),
+        fact(t('Level'), String(state.level)),
+        again,
+      ),
+    )
+    page.append(end)
+  })
+}
+
+function start() {
+  timers.forEach(clearTimeout)
+  timers = []
+  said.replaceChildren()
+  for (const el of blocks.values()) el.remove()
+  blocks.clear()
+  state = begin(Math.random)
+  kampuse.score(0)
+  drawTray(true)
+  drawTop()
+}
+
+start()
+show()

@@ -1,13 +1,91 @@
-/* The board fills the frame Kampüse gives it: a thin status strip on top, the 8×8 board and tray under it. */
-#app { position: relative; display: block; padding: 0; overflow: hidden; }
-.petek-canvas { position: absolute; inset: 0; display: block; width: 100%; height: 100%; touch-action: none; }
-.petek-strip { position: absolute; z-index: 1; top: 8px; left: 12px; right: 12px; display: flex; align-items: center; gap: 6px; pointer-events: none; font-size: 12px; font-weight: 800; white-space: nowrap; }
-.petek-jar { flex: 1; min-width: 36px; height: 10px; border: 2px solid var(--ink); border-radius: 999px; background: var(--surface-2); overflow: hidden; }
-.petek-jar i { display: block; width: 0; height: 100%; background: repeating-linear-gradient(100deg, var(--comb) 0 8px, var(--honey) 14px, var(--comb) 20px 28px); background-size: 200% 100%; transition: width 0.3s; animation: petek-flow 3s linear infinite; }
-@keyframes petek-flow { to { background-position: 56px 0; } }
-.petek-over { position: absolute; z-index: 2; inset: 0; display: grid; place-items: center; padding: 16px; background: rgb(14 33 72 / 0.5); }
-.petek-card { width: min(280px, 92%); padding: 14px 16px; text-align: center; }
-.petek-card h2 { margin: 0; font-size: 20px; }
-.petek-big { display: block; font-size: 40px; line-height: 1.1; color: var(--text); }
-.petek-stats { margin: 6px 0 12px; color: var(--text-soft); font-size: 12.5px; line-height: 1.5; white-space: pre-line; }
-@media (prefers-reduced-motion: reduce) { .petek-jar i { animation: none; } }
+/* The comb is as wide as the phone, or as high as what is left of it: --side. Under it the tray, a third of it for each piece. */
+.page { --side: min(100vw - 24px, 440px, 100vh - 184px); --s: calc((var(--side) / 3 - 14px) / 5); display: grid; grid-template-columns: 100%; justify-items: center; gap: 12px; width: var(--side); }
+
+/* Five colours, each with a mark of its own: not every eye tells them apart. */
+[data-colour='0'] { --c: var(--honey); --mark: polygon(25% 6%, 75% 6%, 100% 50%, 75% 94%, 25% 94%, 0 50%); }
+[data-colour='1'] { --c: #ee5f9b; --mark: circle(42%); }
+[data-colour='2'] { --c: var(--mint); --mark: polygon(50% 4%, 96% 90%, 4% 90%); }
+[data-colour='3'] { --c: var(--blue); --mark: polygon(50% 0, 100% 50%, 50% 100%, 0 50%); }
+[data-colour='4'] { --c: #fff3d2; --mark: polygon(0 18%, 100% 18%, 100% 42%, 0 42%, 0 60%, 100% 60%, 100% 84%, 0 84%); }
+
+.top { display: flex; align-items: center; gap: 6px; width: min(100vw - 24px, 440px); height: 26px; }
+.jar { position: relative; flex: 1; min-width: 30px; height: 18px; border: 2px solid var(--ink); border-radius: 999px; background: #fff; box-shadow: 0 2px 0 var(--ink); }
+.jar-fill { max-width: 100%; height: 100%; border-radius: 99px; background: linear-gradient(#ffd873, var(--honey) 45%, var(--comb)); transition: width 0.35s ease-out; }
+.jar::before { content: '🍯'; position: absolute; z-index: 1; left: -5px; top: -5px; font-size: 19px; line-height: 1; }
+.jar.burning::before { display: none; }
+.jar-says { position: absolute; inset: 0; color: var(--ink-fixed); font: 800 11px/14px var(--font); text-align: center; }
+.resting { opacity: 0.75; }
+
+.middle { position: relative; }
+.comb { --gap: 2px; --board: var(--face); width: var(--side); padding: 5px; border-radius: 16px; touch-action: none; }
+.comb.burning { box-shadow: 0 3px 0 var(--ink), 0 0 0 4px var(--honey); }
+.comb .k-cell { border-radius: 22%; background: var(--well); }
+/* An empty square is a cell of the comb. */
+.comb .k-cell::before { content: ''; width: 50%; aspect-ratio: 1.12; background: var(--face); clip-path: polygon(25% 0, 75% 0, 100% 50%, 75% 100%, 25% 100%, 0 50%); opacity: 0.55; }
+
+.block { position: absolute; inset: 0; display: grid; place-items: center; border: 1.5px solid var(--ink-fixed); border-radius: 22%; background: linear-gradient(color-mix(in srgb, var(--c) 62%, #fff), var(--c) 52%); box-shadow: inset 0 -0.18em 0 color-mix(in srgb, var(--c) 72%, var(--ink-fixed)), inset 0 1.5px 0 rgb(255 255 255 / 0.65); }
+.block::before { content: ''; width: 42%; aspect-ratio: 1; margin-top: -8%; background: color-mix(in srgb, var(--c) 66%, var(--ink-fixed)); clip-path: var(--mark); }
+.block:has(.picture)::before { display: none; }
+.picture { width: 82%; overflow: visible; margin-top: -6%; fill: #fff; stroke: var(--ink-fixed); stroke-width: 2.2; stroke-linejoin: round; stroke-linecap: round; }
+.picture.honey { width: 66%; fill: #ff9f0f; }
+.picture.bomb { fill: #3a4a78; }
+
+.ghost::after, .going::after { content: ''; position: absolute; z-index: 1; inset: 0; border-radius: 22%; }
+.ghost::after { border: 2px dashed var(--ink-fixed); background: color-mix(in srgb, var(--c) 62%, transparent); }
+.going::after { background-color: rgb(255 226 140 / 0.62); box-shadow: 0 0 0 2px var(--honey); }
+.gain { z-index: 3; align-self: center; justify-self: center; font-size: 15px; pointer-events: none; }
+
+/* ---------- the tray ---------- */
+.tray { display: grid; grid-template-columns: repeat(3, 1fr); width: 100%; height: calc(var(--s) * 5 + 16px); }
+.slot { position: relative; display: grid; place-items: center; touch-action: none; cursor: grab; }
+.piece { --s: inherit; display: grid; grid-template-columns: repeat(var(--cols), var(--s)); grid-template-rows: repeat(var(--rows), var(--s)); gap: 2px; pointer-events: none; }
+.piece .block { position: relative; }
+.stuck .piece { opacity: 0.4; }
+.piece.held { position: fixed; z-index: 5; top: 0; left: 0; filter: drop-shadow(0 7px 0 rgb(8 14 40 / 0.28)); }
+.piece.held .block { animation: lift 0.12s ease-out; }
+@keyframes lift { from { transform: scale(0.6); } }
+
+/* ---------- what happens ---------- */
+.set { animation: set 0.16s ease-out; }
+.gone { z-index: 1; animation: gone 0.26s ease-in var(--wait) both; }
+.born { animation: k-pop 0.26s cubic-bezier(0.3, 1.5, 0.5, 1) var(--wait) both; }
+.ray, .blast { z-index: 2; background: #fff6d6; pointer-events: none; opacity: 0; animation: ray 0.3s ease-out var(--wait); }
+.ray { margin: 14% 0; border-radius: 99px; box-shadow: 0 0 0 3px var(--honey); }
+.ray[style*='span 8 / span 1'] { margin: 0 14%; }
+.blast { border-radius: 50%; box-shadow: 0 0 0 4px var(--honey); animation-name: blast; }
+@keyframes set { from { transform: scale(1.14); } 60% { transform: scale(0.94); } }
+@keyframes gone { 25% { transform: scale(1.14); filter: brightness(1.35); } to { transform: scale(0.1) rotate(18deg); opacity: 0; } }
+@keyframes ray { from { opacity: 0.95; } }
+@keyframes blast { from { opacity: 0.95; transform: scale(0.3); } }
+
+.plus { z-index: 3; align-self: center; justify-self: center; font-size: 15px; pointer-events: none; opacity: 0; animation: plus 0.75s ease-out var(--wait); }
+@keyframes plus { from { transform: scale(0.6); opacity: 0; } 20%, 65% { transform: none; opacity: 1; } to { transform: translateY(-16px); opacity: 0; } }
+
+.said { position: absolute; z-index: 4; inset: 0; display: grid; place-items: center; pointer-events: none; }
+.words { padding: 7px 18px 8px; background: var(--honey); color: var(--ink-fixed); text-align: center; animation: words 0.85s ease-out both; }
+.words .k-title { font-size: 23px; line-height: 1.15; }
+.more { font-size: 14px; font-weight: 700; }
+@keyframes words { from { transform: scale(0.5) rotate(-5deg); opacity: 0; } 18% { transform: scale(1.06) rotate(-3deg); opacity: 1; } 28%, 80% { transform: rotate(-3deg); opacity: 1; } to { transform: translateY(-14px) rotate(-3deg); opacity: 0; } }
+
+.hint { position: fixed; z-index: 4; pointer-events: none; animation: hint 2.4s ease-in-out 0.8s infinite both; }
+.hint .piece { position: absolute; translate: -50% -50%; }
+.hand { position: absolute; left: -0.3em; top: 0.1em; font-size: 40px; line-height: 1; }
+@keyframes hint { from, 12% { transform: none; opacity: 0; } 24% { transform: none; opacity: 0.95; } 70%, 84% { transform: translate(var(--dx), var(--dy)) scale(1.5); opacity: 0.95; } to { transform: translate(var(--dx), var(--dy)) scale(1.5); opacity: 0; } }
+
+.end { position: fixed; z-index: 6; inset: 0; display: grid; place-items: center; padding: 16px; background: rgb(14 33 72 / 0.5); }
+.end .k-card { display: grid; gap: 6px; width: min(270px, 100%); padding: 16px 18px 18px; text-align: center; }
+.end .k-title { font-size: 21px; }
+.total { font: 800 44px/1.1 var(--font-display); }
+.fact { display: flex; justify-content: space-between; font-size: 14px; font-weight: 700; }
+.fact-name { color: var(--text-soft); font-weight: 600; }
+.end .k-btn { margin-top: 8px; }
+
+@media (max-width: 345px) { .top { gap: 3px; } .top .k-chip { padding-inline: 5px; font-size: 11px; } }
+/* A phone on its side: the tray beside the comb. */
+@media (min-aspect-ratio: 11/10) {
+  .page { --side: min(100vh - 24px, 62vw); --s: calc((var(--side) / 3 - 14px) / 5); grid-template: auto 1fr / var(--side) minmax(120px, 1fr); align-items: center; width: min(100%, 600px); }
+  .middle { grid-row: 1 / 3; }
+  .top { flex-wrap: wrap; width: 100%; height: auto; grid-area: 1 / 2; }
+  .jar { flex-basis: 100%; }
+  .tray { grid-area: 2 / 2; grid-template: repeat(3, 1fr) / 1fr; height: calc(100vh - 110px); }
+}

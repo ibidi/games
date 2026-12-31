@@ -1,250 +1,277 @@
-import { SHAPES, type CellCoord, type ColorId, type ShapeDef } from './shapes'
+// The game itself, with nothing of the screen in it: what a piece does where it is put, what goes with it, and what the tray brings next.
+import { SHAPES, type Shape } from './shapes'
 
-export type Rng = () => number
-export type Board = (ColorId | null)[][]
-export type Slot = { shape: ShapeDef | null; drop?: number }
-/** drops: board cells (row * 8 + col) holding a honey drop. */
-export type SpecialType = 'bomb' | 'beam_h' | 'beam_v' | 'queen'
-export type Cell = CellCoord & { color: ColorId }
-export type ChainWave = { kind: 'clear' | 'special' | 'fever' | 'waterfall'; sourceCells: CellCoord[]; clearedCells: Cell[]; specialTriggers: (CellCoord & { type: SpecialType })[]; points: number; nectar: number }
-export const PALETTE: ColorId[] = ['gold', 'amber', 'cream', 'chestnut', 'berry']
-/** Fever jar filling per cleared cell, line and triggered special. */
-export const TUNE = { cell: 0.3, line: 1, trigger: 2, rest: 16 }
-export const goalOf = (level: number) => (level % 2 ? { type: 'lines' as const, need: 5 + level } : { type: 'nectar' as const, need: 2 + Math.floor(level / 2) })
-export type GameState = { specials: (SpecialType | null)[][]; feverCharge: number; feverMovesLeft: number; fevers: number; clusterRest: number; level: number; goal: number; maxChain: number; board: Board; drops: number[]; tray: Slot[]; score: number; combo: number; movesWithoutClear: number; maxCombo: number; totalLinesCleared: number; piecesPlaced: number; trayIndex: number; bestMoveDelta: number; gameOver: boolean }
+export const SIZE = 8
+export const COLOURS = 5
+/** Points: for each honey drop taken, for an empty board, and for each square that goes after the lines. */
+export const HONEY = 40
+export const EMPTY = 300
+const SQUARE = 5
+/** Moves of double points once the jar is full, and moves the swarm rests after it has come. */
+export const FEVER = 4
+export const REST = 16
+/** Moves in a row without a line before the combo is lost. */
+const DRY = 3
+const MOST_SPECIALS = 4
 
-const N = 8
-export const emptyBoard = (): Board => Array.from({ length: N }, () => Array<ColorId | null>(N).fill(null))
-export const seeded = (seed: number): Rng => () => {
-  seed = (seed + 0x6d2b79f5) | 0
-  let t = Math.imul(seed ^ (seed >>> 15), 1 | seed)
-  t ^= t + Math.imul(t ^ (t >>> 7), 61 | t)
-  return ((t ^ (t >>> 14)) >>> 0) / 4294967296
+export type Special = 'bomb' | 'row' | 'column' | 'queen'
+export type Square = { colour: number; special?: Special; honey?: boolean }
+/** The squares, row by row. */
+export type Board = (Square | null)[]
+/** `honey`: which of its squares has a drop on it. */
+export type Piece = { shape: Shape; colour: number; honey?: number }
+/** What went at one moment. A special that goes fires, and what it takes goes in the next wave. */
+export type Wave = { why: 'lines' | 'special' | 'fever' | 'level'; gone: number[]; fired: { at: number; special: Special }[]; honey: number; points: number }
+export type State = {
+  board: Board
+  tray: (Piece | null)[]
+  /** How many trays have come. */
+  trays: number
+  score: number
+  combo: number
+  dry: number
+  level: number
+  /** How much of the level's goal is done. */
+  goal: number
+  /** How full the jar is, of 100. */
+  jar: number
+  fever: number
+  rest: number
+  /** The best of the round: a move's points, a combo, the waves of one move. */
+  best: { move: number; combo: number; chain: number }
+  over: boolean
+}
+type Random = () => number
+
+const ALL = Array.from({ length: SIZE * SIZE }, (_, i) => i)
+const EACH = ALL.slice(0, SIZE)
+export const rowOf = (at: number) => Math.floor(at / SIZE)
+export const colOf = (at: number) => at % SIZE
+const below = (n: number, random: Random) => Math.floor(random() * n)
+
+/** What a level asks for: lines, then nectar, and so on. */
+export const goalOf = (level: number) => (level % 2 ? { what: 'lines' as const, need: 5 + level } : { what: 'nectar' as const, need: 2 + level / 2 })
+
+/** The squares a shape covers with its corner here, or null where it does not fit. */
+export function cover(board: Board, shape: Shape, row: number, col: number): number[] | null {
+  if (row < 0 || col < 0 || row + shape.rows > SIZE || col + shape.cols > SIZE) return null
+  const squares = shape.squares.map(([r, c]) => (row + r) * SIZE + col + c)
+  return squares.every((at) => !board[at]) ? squares : null
+}
+const places = (board: Board, shape: Shape) => ALL.map((at) => cover(board, shape, rowOf(at), colOf(at))).filter((squares) => squares !== null)
+export const fits = (board: Board, shape: Shape) => ALL.some((at) => cover(board, shape, rowOf(at), colOf(at)))
+
+const linesOf = (board: Board) => ({
+  rows: EACH.filter((row) => EACH.every((col) => board[row * SIZE + col])),
+  cols: EACH.filter((col) => EACH.every((row) => board[row * SIZE + col])),
+})
+const onLines = ({ rows, cols }: { rows: number[]; cols: number[] }) => ALL.filter((at) => rows.includes(rowOf(at)) || cols.includes(colOf(at)))
+/** The empty square of each line that lacks only that one. */
+export function gaps(board: Board): number[] {
+  const lines = EACH.flatMap((n) => [EACH.map((m) => n * SIZE + m), EACH.map((m) => m * SIZE + n)])
+  return [...new Set(lines.map((line) => line.filter((at) => !board[at])).filter((empty) => empty.length === 1).flat())]
 }
 
-export const canPlace = (b: Board, s: ShapeDef, row: number, col: number) =>
-  s.cells.every((c) => row + c.row >= 0 && row + c.row < N && col + c.col >= 0 && col + c.col < N && b[row + c.row][col + c.col] === null)
+// ---------- what goes ----------
 
-const spots = (b: Board, s: ShapeDef): CellCoord[] => {
-  const out: CellCoord[] = []
-  for (let row = 0; row <= N - s.rows; row++) for (let col = 0; col <= N - s.cols; col++) if (canPlace(b, s, row, col)) out.push({ row, col })
-  return out
-}
-export const canPlaceAnywhere = (b: Board, s: ShapeDef) => spots(b, s).length > 0
-export const hasAnyValidMove = (b: Board, tray: GameState['tray']) => tray.some((t) => t.shape !== null && canPlaceAnywhere(b, t.shape))
-
-/** The dealer's look-ahead: lines only, which is the cautious case. */
-function drop(board: Board, s: ShapeDef, row: number, col: number) {
-  const next = board.map((r) => [...r])
-  for (const c of s.cells) next[row + c.row][col + c.col] = s.color
-  const rows = [0, 1, 2, 3, 4, 5, 6, 7].filter((r) => next[r].every(Boolean))
-  const cols = [0, 1, 2, 3, 4, 5, 6, 7].filter((c) => next.every((r) => r[c]))
-  for (let r = 0; r < 8; r++) for (let c = 0; c < 8; c++) if (rows.includes(r) || cols.includes(c)) next[r][c] = null
-  return { board: next, rows, cols }
-}
-
-const bonus = (n: number) => 5 * n * (n + 1)
-const isEmpty = (b: Board) => b.every((r) => r.every((c) => c === null))
-
-export function findSingleGapCells(b: Board): CellCoord[] {
-  const found = new Map<number, CellCoord>()
-  for (let i = 0; i < N; i++) {
-    for (const line of [b[i].map((v, c) => ({ v, row: i, col: c })), b.map((r, j) => ({ v: r[i], row: j, col: i }))]) {
-      const gaps = line.filter((x) => x.v === null)
-      if (gaps.length === 1) found.set(gaps[0].row * N + gaps[0].col, { row: gaps[0].row, col: gaps[0].col })
-    }
+/** Takes these squares off the board, those that are full. A special leaves as it fires, so no chain goes round for ever. */
+function burst(board: Board, squares: number[], why: Wave['why']): Wave {
+  const wave: Wave = { why, gone: [], fired: [], honey: 0, points: 0 }
+  for (const at of squares) {
+    const square = board[at]
+    if (!square) continue
+    board[at] = null
+    wave.gone.push(at)
+    if (square.special) wave.fired.push({ at, special: square.special })
+    if (square.honey) wave.honey++
   }
-  return [...found.values()]
-}
-
-export function weightsFor(b: Board, trayIndex: number): number[] {
-  const fill = b.flat().filter(Boolean).length / 64
-  const m = trayIndex < 2 ? [1.2, 1.2, 0.45] : fill < 0.22 ? [0.6, 1.1, 2.5] : fill <= 0.52 ? [0.6, 1, 2] : [0.6, 1, 2.5]
-  if (trayIndex > 2 && trayIndex % 15 === 0) { m[0] *= 1.5; m[2] *= 0.5 }
-  const gap = findSingleGapCells(b).length > 0
-  return SHAPES.map((s) => s.weight * m[s.tier === 'small' ? 0 : s.tier === 'medium' ? 1 : 2] * (gap && s.tier !== 'large' && (s.rows === 1 || s.cols === 1) ? 1.25 : 1))
-}
-
-function pick(weights: number[], rng: Rng, skip: ShapeDef[] = []): ShapeDef {
-  const w = weights.map((v, i) => (skip.includes(SHAPES[i]) ? 0 : v))
-  let x = rng() * w.reduce((a, v) => a + v, 0)
-  return SHAPES[w.findIndex((v) => (x -= v) < 0)] ?? SHAPES[0]
-}
-
-export function canPlaceAllInOrder(board: Board, shapes: ShapeDef[]): boolean {
-  let nodes = 200
-  const search = (b: Board, rest: ShapeDef[]): boolean =>
-    rest.length === 0 ||
-    rest.some((s, i) =>
-      spots(b, s)
-        .map((p) => drop(b, s, p.row, p.col))
-        .sort((a, z) => z.rows.length + z.cols.length - a.rows.length - a.cols.length)
-        .slice(0, 12)
-        .some((d) => nodes-- > 0 && search(d.board, rest.filter((_, j) => j !== i))))
-  return search(board, shapes)
-}
-
-export function dealTray(board: Board, trayIndex: number, rng: Rng): GameState['tray'] {
-  const w = weightsFor(board, trayIndex)
-  const three = () => { const out: ShapeDef[] = []; while (out.length < 3) out.push(pick(w, rng, out)); return out }
-  const wrap = (list: ShapeDef[]) => {
-    const count = PALETTE.map((c) => board.flat().filter((v) => v === c).length)
-    const floor = [...count].sort((x, y) => y - x)[1]
-    const cw = count.map((n) => (n && n >= floor ? 1 : 1))
-    const color = () => { let x = rng() * cw.reduce((p, v) => p + v, 0); return PALETTE[cw.findIndex((v) => (x -= v) < 0)] ?? 'gold' }
-    const out: Slot[] = list.map((shape) => ({ shape: { ...shape, color: color() } }))
-    if (rng() < 0.3) {
-      const i = Math.floor(rng() * 3)
-      out[i].drop = Math.floor(rng() * list[i].cellCount)
-    }
-    return out
-  }
-  for (let i = 0; i < 30; i++) { const t = three(); if (canPlaceAllInOrder(board, t)) return wrap(t) }
-  for (let i = 0; i < 20; i++) { const t = three(); if (t.some((s) => canPlaceAnywhere(board, s))) return wrap(t) }
-  const fits = SHAPES.filter((s) => s.tier === 'small' && canPlaceAnywhere(board, s))
-  const t = [fits[Math.floor(rng() * fits.length)] ?? SHAPES[0], pick(w, rng), pick(w, rng)]
-  const at = Math.floor(rng() * 3)
-  ;[t[0], t[at]] = [t[at], t[0]]
-  return wrap(t)
-}
-
-export function newGame(rng: Rng): GameState {
-  const board = emptyBoard()
-  return { board, specials: board.map((r) => r.map(() => null)), feverCharge: 0, feverMovesLeft: 0, fevers: 0, clusterRest: 0, level: 1, goal: 0, maxChain: 0, drops: [], tray: dealTray(board, 0, rng), score: 0, combo: 0, movesWithoutClear: 0, maxCombo: 0, totalLinesCleared: 0, piecesPlaced: 0, trayIndex: 0, bestMoveDelta: 0, gameOver: false }
-}
-
-
-const ALL = [0, 1, 2, 3, 4, 5, 6, 7]
-const EVERY: CellCoord[] = ALL.flatMap((row) => ALL.map((col) => ({ row, col })))
-type Work = Pick<GameState, 'board' | 'specials' | 'drops'>
-
-/** Clears the filled cells among those given. A special leaves the board as it fires, so no chain can loop. */
-function wipe(w: Work, cells: CellCoord[], kind: ChainWave['kind'], sourceCells: CellCoord[]): ChainWave {
-  const wave: ChainWave = { kind, sourceCells, clearedCells: [], specialTriggers: [], points: 0, nectar: 0 }
-  for (const { row, col } of cells) {
-    const color = w.board[row][col]
-    if (!color) continue
-    wave.clearedCells.push({ row, col, color })
-    const type = w.specials[row][col]
-    if (type) wave.specialTriggers.push({ row, col, type })
-    w.board[row][col] = w.specials[row][col] = null
-    if (w.drops.includes(row * N + col)) { wave.nectar++; w.drops = w.drops.filter((i) => i !== row * N + col) }
-  }
-  wave.points = (kind === 'clear' ? 0 : wave.clearedCells.length * 5) + wave.nectar * 40
+  wave.points = wave.honey * HONEY + (why === 'lines' ? 0 : wave.gone.length * SQUARE)
   return wave
 }
-function area(w: Work, t: CellCoord & { type: SpecialType }): CellCoord[] {
-  if (t.type === 'bomb') return EVERY.filter((c) => Math.abs(c.row - t.row) <= 1 && Math.abs(c.col - t.col) <= 1)
-  if (t.type === 'beam_h') return EVERY.filter((c) => c.row === t.row)
-  if (t.type === 'beam_v') return EVERY.filter((c) => c.col === t.col)
-  const count = PALETTE.map((p) => w.board.flat().filter((v) => v === p).length)
-  const top = PALETTE[count.indexOf(Math.max(...count))]
-  return EVERY.filter((c) => w.board[c.row][c.col] === top)
+
+/** What a special takes: the squares around it, its row, its column, or the colour there is most of. */
+function reach(board: Board, at: number, special: Special): number[] {
+  if (special === 'row') return ALL.filter((i) => rowOf(i) === rowOf(at))
+  if (special === 'column') return ALL.filter((i) => colOf(i) === colOf(at))
+  if (special === 'bomb') return ALL.filter((i) => Math.abs(rowOf(i) - rowOf(at)) <= 1 && Math.abs(colOf(i) - colOf(at)) <= 1)
+  const count = Array.from({ length: COLOURS }, (_, colour) => board.filter((s) => s?.colour === colour).length)
+  return ALL.filter((i) => board[i]?.colour === count.indexOf(Math.max(...count)))
 }
-function chain(w: Work, waves: ChainWave[]) {
-  let wave = waves[waves.length - 1]
-  while (wave.specialTriggers.length) {
-    const cells = wave.specialTriggers.flatMap((t) => area(w, t))
-    waves.push((wave = wipe(w, cells, 'special', wave.specialTriggers)))
+
+function chain(board: Board, waves: Wave[]) {
+  let { fired } = waves[waves.length - 1]
+  while (fired.length) {
+    const wave = burst(board, fired.flatMap((f) => reach(board, f.at, f.special)), 'special')
+    waves.push(wave)
+    fired = wave.fired
   }
 }
-/** Same-colour groups of 5+ touching the new piece, with at least 2 cells that were there before. */
-function clustersOf(board: Board, placed: CellCoord[]) {
-  const seen = new Set<number>()
-  const isNew = new Set(placed.map((c) => c.row * N + c.col))
-  return placed.flatMap((start) => {
-    if (seen.has(start.row * N + start.col)) return []
-    const color = board[start.row][start.col]
-    const group = [start]
-    seen.add(start.row * N + start.col)
-    for (const c of group)
-      for (const [row, col] of [[c.row - 1, c.col], [c.row + 1, c.col], [c.row, c.col - 1], [c.row, c.col + 1]])
-        if (board[row]?.[col] === color && !seen.has(row * N + col)) { seen.add(row * N + col); group.push({ row, col }) }
-    return group.length >= 5 && group.filter((c) => !isNew.has(c.row * N + c.col)).length >= 2 ? [group] : []
+
+/** The swarm takes a colour that five or more squares of touch, the new piece's with at least two that were there before. */
+function swarmOf(board: Board, placed: number[]): number[] {
+  const { colour } = board[placed[0]]!
+  const group = [placed[0]]
+  for (const at of group)
+    for (const next of [at - SIZE, at + SIZE, ...(colOf(at) ? [at - 1] : []), ...(colOf(at) < SIZE - 1 ? [at + 1] : [])])
+      if (board[next]?.colour === colour && !group.includes(next)) group.push(next)
+  return group.length >= 5 && group.length - placed.length >= 2 ? group : []
+}
+
+/** All of a move that chance has no part in, so that what is shown before a piece is let go is what comes of it. Null: it does not fit. */
+export function settle(state: State, piece: Piece, row: number, col: number) {
+  const placed = cover(state.board, piece.shape, row, col)
+  if (!placed) return null
+  const board = [...state.board]
+  placed.forEach((at, i) => (board[at] = { colour: piece.colour, honey: i === piece.honey }))
+  const lines = linesOf(board)
+  const n = lines.rows.length + lines.cols.length
+  const swarm = state.rest ? [] : swarmOf(board, placed)
+  const waves: Wave[] = []
+  if (!n && !swarm.length) return { board, placed, ...lines, n, swarm, combo: state.combo, waves, points: piece.shape.squares.length, empty: false }
+  const combo = state.combo + 1
+  waves.push(burst(board, [...onLines(lines), ...swarm], 'lines'))
+  waves[0].points += (5 * n * (n + 1) + 6 * swarm.length) * combo
+  chain(board, waves)
+  const empty = board.every((square) => !square)
+  return { board, placed, ...lines, n, swarm, combo, waves, points: piece.shape.squares.length + waves.reduce((sum, wave) => sum + wave.points, 0) + (empty ? EMPTY : 0), empty }
+}
+
+export type Done = NonNullable<ReturnType<typeof settle>> & { state: State; feverCame: boolean; levelDone: number | null; born: number[]; dealt: boolean }
+
+/** A piece of the tray, put on the board. Null where it does not go. */
+export function place(state: State, slot: number, row: number, col: number, random: Random): Done | null {
+  const piece = state.tray[slot]
+  const move = piece && !state.over ? settle(state, piece, row, col) : null
+  if (!piece || !move) return null
+  const { board, waves, n, swarm, placed } = move
+  let { combo } = move
+  let dry = waves.length || !combo ? 0 : state.dry + 1
+  if (dry >= DRY) combo = dry = 0
+
+  /** Some of the squares, whichever they are, and what they set off. */
+  const strike = (count: number, why: 'fever' | 'level') => {
+    const full = ALL.filter((at) => board[at])
+    const hit = Array.from({ length: Math.min(count, full.length) }, () => full.splice(below(full.length, random), 1)[0])
+    if (!hit.length) return 0
+    const from = waves.push(burst(board, hit, why)) - 1
+    chain(board, waves)
+    return waves.slice(from).reduce((sum, wave) => sum + wave.points, 0)
+  }
+  let { points } = move
+
+  // The jar fills with what went, and not while it burns.
+  let fever = Math.max(0, state.fever - 1)
+  let jar = state.fever ? 0 : state.jar + n + waves.reduce((sum, wave) => sum + wave.gone.length * 0.3 + wave.fired.length * 2, 0)
+  const feverCame = jar >= 100
+  if (feverCame) {
+    jar = 0
+    fever = FEVER
+    points += strike(3 + below(2, random), 'fever')
+  }
+
+  let { level } = state
+  const { what, need } = goalOf(level)
+  let goal = state.goal + (what === 'lines' ? n : waves.reduce((sum, wave) => sum + wave.honey, 0))
+  const levelDone = goal >= need ? level : null
+  if (levelDone !== null) {
+    points += strike(5, 'level') + 200 + level * 50
+    level++
+    goal = 0
+  }
+
+  // Specials are born when all is over, so none goes off in the move that made it.
+  const born: number[] = []
+  const bear = (special: Special, squares: number[]) => {
+    const free = squares.filter((at) => !board[at])
+    if (!free.length || board.filter((s) => s?.special).length >= MOST_SPECIALS) return
+    const middle = [rowOf, colOf].map((of) => squares.reduce((sum, at) => sum + of(at), 0) / squares.length)
+    const off = (at: number) => Math.hypot(rowOf(at) - middle[0], colOf(at) - middle[1])
+    const at = free.reduce((a, b) => (off(b) < off(a) ? b : a))
+    board[at] = { colour: piece.colour, special }
+    born.push(at)
+  }
+  const ray = (): Special => (random() < 0.5 ? 'row' : 'column')
+  const crossing = move.rows.length && move.cols.length ? [move.rows[0] * SIZE + move.cols[0]] : placed
+  if (n >= 2) bear(n === 2 ? 'bomb' : ray(), crossing)
+  if (swarm.length) bear(swarm.length >= 7 ? 'queen' : ray(), swarm)
+
+  if (state.fever) points *= 2
+  let tray = state.tray.map((p, i) => (i === slot ? null : p))
+  const dealt = tray.every((p) => !p)
+  const trays = state.trays + (dealt ? 1 : 0)
+  if (dealt) tray = deal(board, trays, random)
+  // A level that asks for nectar never waits for luck.
+  if (goalOf(level).what === 'nectar' && !board.some((s) => s?.honey) && !tray.some((p) => p?.honey !== undefined)) {
+    const i = tray.findIndex((p) => p)
+    tray = tray.map((p, j) => (p && i === j ? { ...p, honey: below(p.shape.squares.length, random) } : p))
+  }
+  const best = { move: Math.max(state.best.move, points), combo: Math.max(state.best.combo, combo), chain: Math.max(state.best.chain, waves.length) }
+  const rest = swarm.length ? REST : Math.max(0, state.rest - 1)
+  const over = !tray.some((p) => p && fits(board, p.shape))
+  return { ...move, points, feverCame, levelDone, born, dealt, state: { board, tray, trays, score: state.score + points, combo, dry, level, goal, jar, fever, rest, best, over } }
+}
+
+// ---------- the tray ----------
+
+/** How likely each shape is now: small ones first, large ones to a board with room, and what fills a line that lacks one square. */
+export function odds(board: Board, trays: number): number[] {
+  const full = board.filter(Boolean).length / board.length
+  const [small, medium, large] = trays < 2 ? [1.2, 1.2, 0.45] : full < 0.22 ? [0.6, 1.1, 2.5] : full <= 0.52 ? [0.6, 1, 2] : [0.6, 1, 2.5]
+  // Every fifteenth tray is a kind one.
+  const kind = trays > 2 && trays % 15 === 0
+  const by = { small: small * (kind ? 1.5 : 1), medium, large: large * (kind ? 0.5 : 1) }
+  const lacks = gaps(board).length > 0
+  return SHAPES.map((s) => s.weight * by[s.size] * (lacks && s.size !== 'large' && (s.rows === 1 || s.cols === 1) ? 1.25 : 1))
+}
+
+/** Three shapes, each another one. */
+function three(chances: number[], random: Random): Shape[] {
+  const left = [...chances]
+  return [0, 1, 2].map(() => {
+    let x = random() * left.reduce((sum, chance) => sum + chance, 0)
+    const i = Math.max(0, left.findIndex((chance) => (x -= chance) < 0))
+    left[i] = 0
+    return SHAPES[i]
   })
 }
 
-/** Everything about a move that needs no chance, so the preview and the move cannot differ. */
-function resolve(state: GameState, s: ShapeDef, row: number, col: number, dropAt?: number) {
-  if (!canPlace(state.board, s, row, col)) return null
-  const work: Work = { board: state.board.map((r) => [...r]), specials: state.specials.map((r) => [...r]), drops: [...state.drops] }
-  const placed = s.cells.map((c) => ({ row: row + c.row, col: col + c.col }))
-  for (const c of placed) work.board[c.row][c.col] = s.color
-  if (dropAt !== undefined) work.drops.push(placed[dropAt].row * N + placed[dropAt].col)
-  const rows = ALL.filter((r) => work.board[r].every(Boolean))
-  const cols = ALL.filter((c) => work.board.every((r) => r[c]))
-  // After a cluster pops, the swarm rests: without this the board never fills.
-  const clusters = state.clusterRest ? [] : clustersOf(work.board, placed)
-  const n = rows.length + cols.length
-  const cleared = n > 0 || clusters.length > 0
-  const combo = cleared ? state.combo + 1 : state.combo
-  const clearPoints = cleared ? (bonus(n) + clusters.flat().length * 6) * combo : 0
-  const waves: ChainWave[] = []
-  if (cleared) {
-    waves.push(wipe(work, [...EVERY.filter((c) => rows.includes(c.row) || cols.includes(c.col)), ...clusters.flat()], 'clear', placed))
-    waves[0].points += clearPoints
-    chain(work, waves)
-  }
-  return { work, placed, rows, cols, clusters, combo, cleared, clearPoints, waves }
-}
-const sum = (waves: ChainWave[], key: 'points' | 'nectar') => waves.reduce((a, v) => a + v[key], 0)
-
-export function getClearPreview(state: GameState, s: ShapeDef, row: number, col: number, dropAt?: number) {
-  const r = resolve(state, s, row, col, dropAt)
-  if (!r) return null
-  const nectar = 40 * sum(r.waves, 'nectar')
-  return { rows: r.rows, cols: r.cols, cluster: r.clusters.flat(), waves: r.waves, nectar, previewClearPoints: sum(r.waves, 'points') - nectar, nextCombo: r.combo, triggersAllClear: r.cleared && isEmpty(r.work.board) }
+/** Whether they can all be placed, one after the other, in some order. It looks where most lines go first, and not for ever. */
+export function allFit(board: Board, shapes: Shape[]): boolean {
+  let looks = 200
+  const search = (now: Board, rest: Shape[]): boolean =>
+    !rest.length ||
+    rest.some((shape, i) =>
+      places(now, shape)
+        .map((squares) => {
+          const next = [...now]
+          for (const at of squares) next[at] = { colour: 0 }
+          const lines = linesOf(next)
+          for (const at of onLines(lines)) next[at] = null
+          return { next, n: lines.rows.length + lines.cols.length }
+        })
+        .sort((a, b) => b.n - a.n)
+        .slice(0, 12)
+        .some(({ next }) => looks-- > 0 && search(next, rest.filter((_, j) => j !== i))))
+  return search(board, shapes)
 }
 
-export function placePiece(state: GameState, slot: number, row: number, col: number, rng: Rng) {
-  const s = state.tray[slot]?.shape
-  const r = !state.gameOver && s ? resolve(state, s, row, col, state.tray[slot].drop) : null
-  const result = { valid: false, state, placedCells: [] as CellCoord[], clearedRows: [] as number[], clearedCols: [] as number[], clearedCells: [] as Cell[], placementPoints: 0, clearPoints: 0, allClearBonus: 0, totalDelta: 0, allClear: false, newTrayDealt: false, comboReset: false, nectarBonus: 0, levelBonus: 0, clusterSize: 0, feverStarted: false, waves: [] as ChainWave[], spawnedSpecials: [] as (CellCoord & { type: SpecialType })[] }
-  if (!r || !s) return result
-  const { work: w, waves, rows, cols } = r
-  const n = rows.length + cols.length
-  let combo = r.combo, dry = r.cleared ? 0 : state.movesWithoutClear, comboReset = false
-  if (!r.cleared && combo && ++dry >= 3) { combo = 0; dry = 0; comboReset = true }
-  const allClear = r.cleared && isEmpty(w.board)
-  const strike = (count: number, kind: 'fever' | 'waterfall') => {
-    const filled = EVERY.filter((c) => w.board[c.row][c.col])
-    const hit = Array.from({ length: Math.min(count, filled.length) }, () => filled.splice(Math.floor(rng() * filled.length), 1)[0])
-    if (hit.length) { waves.push(wipe(w, hit, kind, [])); chain(w, waves) }
+/** The next three pieces: ones that can all be placed, if such are found; else three with one that can, as long as anything can. */
+export function deal(board: Board, trays: number, random: Random): Piece[] {
+  const chances = odds(board, trays)
+  const find = (tries: number, good: (list: Shape[]) => boolean) => {
+    for (let i = 0; i < tries; i++) {
+      const list = three(chances, random)
+      if (good(list)) return list
+    }
+    return null
   }
-  // The fever jar: fills from what was cleared, never while burning.
-  const active = state.feverMovesLeft > 0
-  let feverMovesLeft = Math.max(0, state.feverMovesLeft - 1), feverCharge = state.feverCharge, fevers = state.fevers
-  let feverStarted = false
-  if (!active) feverCharge = Math.min(100, feverCharge + waves.reduce((a, v) => a + v.clearedCells.length * TUNE.cell + v.specialTriggers.length * TUNE.trigger, n * TUNE.line))
-  if (feverCharge >= 100) { feverCharge = 0; feverMovesLeft = 4; fevers++; feverStarted = true; strike(3 + Math.floor(rng() * 2), 'fever') }
-  let level = state.level, goal = state.goal + (goalOf(level).type === 'lines' ? n : sum(waves, 'nectar')), levelBonus = 0
-  if (goal >= goalOf(level).need) { strike(5, 'waterfall'); levelBonus = 200 + level * 50; level++; goal = 0 }
-  // New specials land after every wave, so none can fire on the move that made it.
-  const spawned = result.spawnedSpecials
-  const spawn = (type: SpecialType, from: CellCoord[], at?: CellCoord) => {
-    const mid = { row: from.reduce((a, c) => a + c.row, 0) / from.length, col: from.reduce((a, c) => a + c.col, 0) / from.length }
-    const spot = at ?? [...from].sort((a, b) => Math.hypot(a.row - mid.row, a.col - mid.col) - Math.hypot(b.row - mid.row, b.col - mid.col))[0]
-    if (w.specials.flat().filter(Boolean).length >= 4 || w.board[spot.row][spot.col]) return
-    w.board[spot.row][spot.col] = s.color
-    w.specials[spot.row][spot.col] = type
-    spawned.push({ ...spot, type })
-  }
-  const beam = (): SpecialType => (rng() < 0.5 ? 'beam_h' : 'beam_v')
-  if (n >= 2) spawn(n === 2 ? 'bomb' : beam(), r.placed, rows.length && cols.length ? { row: rows[0], col: cols[0] } : undefined)
-  for (const group of r.clusters) spawn(group.length >= 7 ? 'queen' : beam(), group)
-  const allClearBonus = allClear ? 300 : 0
-  const nectarBonus = 40 * sum(waves, 'nectar')
-  const totalDelta = (s.cellCount + sum(waves, 'points') + allClearBonus + levelBonus) * (active ? 2 : 1)
-  let tray = state.tray.map((t, i): Slot => (i === slot ? { shape: null } : { ...t }))
-  let trayIndex = state.trayIndex
-  const newTrayDealt = tray.every((t) => !t.shape)
-  if (newTrayDealt) tray = dealTray(w.board, ++trayIndex, rng)
-  // A nectar goal must never wait on luck.
-  if (goalOf(level).type === 'nectar' && !w.drops.length && !tray.some((t) => t.shape && t.drop !== undefined)) {
-    const t = tray.find((x) => x.shape)!
-    t.drop = Math.floor(rng() * t.shape!.cellCount)
-  }
-  const clusterRest = r.clusters.length ? TUNE.rest : Math.max(0, state.clusterRest - 1)
-  const next: GameState = { ...w, clusterRest, tray, trayIndex, combo, movesWithoutClear: dry, feverCharge, feverMovesLeft, fevers, level, goal, maxChain: Math.max(state.maxChain, waves.length), score: state.score + totalDelta, maxCombo: Math.max(state.maxCombo, combo), totalLinesCleared: state.totalLinesCleared + n, piecesPlaced: state.piecesPlaced + 1, bestMoveDelta: Math.max(state.bestMoveDelta, totalDelta), gameOver: !hasAnyValidMove(w.board, tray) }
-  return { ...result, waves, valid: true, state: next, placedCells: r.placed, clearedRows: rows, clearedCols: cols, clearedCells: waves[0]?.kind === 'clear' ? waves[0].clearedCells : [], placementPoints: s.cellCount, clearPoints: r.clearPoints, allClearBonus, totalDelta, allClear, newTrayDealt, comboReset, nectarBonus, levelBonus, clusterSize: r.clusters.flat().length, feverStarted }
+  const small = SHAPES.filter((s) => s.size === 'small' && fits(board, s))
+  const shapes = find(30, (list) => allFit(board, list)) ?? find(20, (list) => list.some((s) => fits(board, s))) ?? [small[below(small.length, random)] ?? SHAPES[0], ...three(chances, random).slice(1)]
+  const honey = random() < 0.3 ? below(3, random) : -1
+  return shapes.map((shape, i) => ({ shape, colour: below(COLOURS, random), ...(i === honey ? { honey: below(shape.squares.length, random) } : {}) }))
+}
+
+export function begin(random: Random): State {
+  const board: Board = ALL.map(() => null)
+  return { board, tray: deal(board, 0, random), trays: 0, score: 0, combo: 0, dry: 0, level: 1, goal: 0, jar: 0, fever: 0, rest: 0, best: { move: 0, combo: 0, chain: 0 }, over: false }
 }
