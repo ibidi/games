@@ -7,12 +7,12 @@
   "players": { "min": 1, "max": 1 },
   "about": { "tr": "Parçaları peteğe yerleştir, satır ve sütunları patlat, seri yap.", "en": "Fit the pieces into the comb, clear its rows and columns, and keep the combo going." },
   "how": [
-    { "tr": "Alttaki üç parçadan birini sürükleyip peteğe bırak.", "en": "Drag one of the three pieces below onto the comb." },
-    { "tr": "Dolan satır ve sütun patlar. Arayı açmadan patlatırsan seri olur, puan katlanır.", "en": "A full row or column clears. Keep clearing without a long break: the combo grows, and the points with it." },
-    { "tr": "Parçan aynı renge değip beş kare olursa sürü onları da patlatır, sonra biraz dinlenir.", "en": "When your piece touches its own colour and makes five, the swarm clears them too, then rests for a while." },
-    { "tr": "İki hat birden bomba, üç hat ışın bırakır. Patlayınca başka kareleri de götürür.", "en": "Two lines at once leave a bomb, three a ray. When it clears, it takes other squares with it." },
-    { "tr": "Hedefin üstte yazar: hat ya da nektar. Nektar, bal damlalı kareden gelir.", "en": "Your goal is at the top: lines or nectar. Nectar comes from squares with a honey drop." },
-    { "tr": "Bal kavanozu dolunca dört hamle iki kat puan. Hiçbir parça sığmayınca tur biter.", "en": "A full honey jar doubles your points for four moves. The round ends when no piece fits." }
+    { "tr": "Sürükle, satırı ya da sütunu doldur.", "en": "Drag, and fill a row or a column." },
+    { "tr": "Art arda patlat, seri puanı katlar.", "en": "Clear in a row: combos multiply." },
+    { "tr": "Aynı renkten beş kare: sürü gelir.", "en": "Five of one colour: the swarm comes." },
+    { "tr": "İki hat birden: bomba!", "en": "Two lines at once: a bomb!" },
+    { "tr": "Kavanoz dolunca puan iki kat.", "en": "A full jar doubles your points." },
+    { "tr": "Hedef üstte: hat patlat, nektar topla.", "en": "Goal on top: clear lines, collect nectar." }
   ],
   "by": "tuxlover72",
   "table": "teal"
