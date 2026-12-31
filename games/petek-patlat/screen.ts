@@ -337,7 +337,7 @@ function finish(wait: number) {
     again.textContent = t('Play again')
     again.onclick = () => {
       end.remove()
-      start()
+      start(begin(Math.random))
     }
     const fact = (name: string, value: string) => div('fact', div('fact-name', name), div('k-num', value))
     const end = div(
@@ -356,17 +356,31 @@ function finish(wait: number) {
   })
 }
 
-function start() {
+/** A round from here on, whatever was on the board before. */
+function start(from: State) {
   timers.forEach(clearTimeout)
   timers = []
   said.replaceChildren()
   for (const el of blocks.values()) el.remove()
   blocks.clear()
-  state = begin(Math.random)
-  kampuse.score(0)
+  state = from
+  state.board.forEach((square, at) => {
+    if (!square) return
+    const el = block(square)
+    cells[at].append(el)
+    blocks.set(at, el)
+  })
+  kampuse.score(state.score)
   drawTray(true)
   drawTop()
 }
 
-start()
+start(begin(Math.random))
 show()
+// "How to play" (guide.ts): each of its steps is a round that has come this far.
+kampuse.on('guide', (from) => {
+  hint?.remove()
+  hint = null
+  letGo(false)
+  start(from as State)
+})

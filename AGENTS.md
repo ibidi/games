@@ -45,7 +45,8 @@ npm run dev                   # the maker plays it here
 - Turkish and English say the same thing, in few words. Read the Turkish aloud: is it what a friend would say?
 - Capitals in Turkish: `toLocaleUpperCase('tr')`, so that "i" becomes "İ".
 - No company's name for a game, and not its pieces or colours either.
-- Each line of `how` has its step in `guide.ts`, and that step shows what the line says.
+- Each line of `how` has its step in `guide.ts`, and that step shows what the line says. One short line each: the board explains, not the words. This is so for
+  a game played alone too (`defineSoloGuide`).
 
 ## What does not work here, on purpose
 
