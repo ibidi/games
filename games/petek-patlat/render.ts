@@ -1,6 +1,11 @@
 import type { ColorId, ShapeDef } from './shapes'
 
 type Ctx = CanvasRenderingContext2D
+type Ink = { ink: string; board: string; cell: string; text: string; honey: string }
+let ink: Ink = { ink: '#0e2148', board: '#e4eaf4', cell: '#ffffff', text: '#0e2148', honey: '#ffc233' }
+export const setTheme = (next: Ink) => { ink = next }
+export const themeColors = () => ink
+
 const COLORS: Record<ColorId, [string, string, string]> = { gold: ['#FBBF24', '#FEF3C7', '#B45309'], amber: ['#F59E0B', '#FDE68A', '#92400E'], cream: ['#E7D3B0', '#FFF8EB', '#A68A64'], chestnut: ['#C26D3A', '#F0B085', '#78350F'], berry: ['#B94E7C', '#F5B7D2', '#6E2142'] }
 export const colorOf = (c: ColorId) => COLORS[c]
 const cache = new Map<string, HTMLCanvasElement>()
@@ -71,44 +76,31 @@ export function honeyDrop(g: Ctx, x: number, y: number, r: number, t: number) {
 export function piece(g: Ctx, shape: ShapeDef, cx: number, cy: number, size: number, t: number, drop?: number, alpha = 1, shadow = false) {
   shape.cells.forEach((c, i) => {
     const x = cx + (c.col - shape.cols / 2) * size, y = cy + (c.row - shape.rows / 2) * size
-    if (shadow) { round(g, x + 6, y + 14, size * 0.94, size * 0.94, size * 0.22); g.fillStyle = 'rgba(0,0,0,.3)'; g.fill() }
+    if (shadow) { round(g, x + 4, y + 10, size * 0.94, size * 0.94, size * 0.22); g.fillStyle = 'rgba(14,33,72,.28)'; g.fill() }
     block(g, x, y, size, shape.color, alpha)
     if (i === drop) honeyDrop(g, x + size / 2, y + size / 2, size * 0.17, t)
   })
 }
 
-export function background(g: Ctx, w: number, h: number, warmth: number, t: number, calm: boolean) {
-  const mix = (a: number[], b: number[]) => `rgb(${a.map((v, i) => Math.round(v + (b[i] - v) * warmth)).join()})`
-  const fill = g.createLinearGradient(0, 0, 0, h)
-  fill.addColorStop(0, mix([22, 15, 10], [58, 30, 8])); fill.addColorStop(1, mix([36, 23, 13], [112, 62, 10]))
-  g.fillStyle = fill
-  g.fillRect(0, 0, w, h)
-  g.strokeStyle = '#FBBF24'
-  g.lineWidth = 1.5
-  g.globalAlpha = 0.035 + warmth * 0.05 + (calm ? 0 : 0.015 * Math.sin(t / 900))
-  g.beginPath()
-  const r = 30, dy = r * Math.sqrt(3)
-  for (let i = 0; i * r * 1.5 < w + r; i++) for (let j = 0; j * dy < h + dy; j++) hexagon(g, i * r * 1.5, j * dy + (i % 2 ? dy / 2 : 0), r - 2)
-  g.stroke()
-  g.globalAlpha = 1
-}
-
+/** The board's face and hollows in the theme's colours (day, dawn, dusk, night). */
 export function boardFrame(g: Ctx, x: number, y: number, cell: number, aura: number) {
   const size = cell * 8
+  const pad = 8
   g.save()
-  g.shadowColor = aura ? '#F59E0B' : 'rgba(0,0,0,.6)'
-  g.shadowBlur = aura || 18
-  round(g, x - 8, y - 8, size + 16, size + 16, 16)
-  g.fillStyle = '#2A1C12'; g.fill()
+  if (aura) { g.shadowColor = ink.honey; g.shadowBlur = aura }
+  round(g, x - pad, y - pad + 3, size + pad * 2, size + pad * 2, 16)
+  g.fillStyle = ink.ink; g.fill()
   g.restore()
-  g.strokeStyle = '#A9793A'; g.lineWidth = 1.5; g.stroke()
+  round(g, x - pad, y - pad, size + pad * 2, size + pad * 2, 16)
+  g.fillStyle = ink.board; g.fill()
+  g.strokeStyle = ink.ink; g.lineWidth = 2; g.stroke()
   for (let r = 0; r < 8; r++)
     for (let c = 0; c < 8; c++) {
       const cx = x + c * cell, cy = y + r * cell
       round(g, cx + 1.5, cy + 1.5, cell - 3, cell - 3, cell * 0.2)
-      g.fillStyle = '#140D08'; g.fill()
-      g.fillStyle = 'rgba(0,0,0,.35)'; g.fillRect(cx + cell * 0.18, cy + 2, cell * 0.64, 2)
-      g.strokeStyle = 'rgba(251,191,36,.09)'; g.lineWidth = 1
+      g.fillStyle = ink.cell; g.fill()
+      g.fillStyle = 'rgba(14,33,72,.14)'; g.fillRect(cx + cell * 0.2, cy + 2, cell * 0.6, 2)
+      g.strokeStyle = 'rgba(14,33,72,.10)'; g.lineWidth = 1
       g.beginPath(); hexagon(g, cx + cell / 2, cy + cell / 2, cell * 0.28); g.stroke()
     }
 }
