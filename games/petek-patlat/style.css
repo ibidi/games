@@ -1,0 +1,13 @@
+/* The board fills the frame Kampüse gives it: a thin status strip on top, the 8×8 board and tray under it. */
+#app { position: relative; display: block; padding: 0; overflow: hidden; }
+.petek-canvas { position: absolute; inset: 0; display: block; width: 100%; height: 100%; touch-action: none; }
+.petek-strip { position: absolute; z-index: 1; top: 8px; left: 12px; right: 12px; display: flex; align-items: center; gap: 6px; pointer-events: none; font-size: 12px; font-weight: 800; white-space: nowrap; }
+.petek-jar { flex: 1; min-width: 36px; height: 10px; border: 2px solid var(--ink); border-radius: 999px; background: var(--surface-2); overflow: hidden; }
+.petek-jar i { display: block; width: 0; height: 100%; background: repeating-linear-gradient(100deg, var(--comb) 0 8px, var(--honey) 14px, var(--comb) 20px 28px); background-size: 200% 100%; transition: width 0.3s; animation: petek-flow 3s linear infinite; }
+@keyframes petek-flow { to { background-position: 56px 0; } }
+.petek-over { position: absolute; z-index: 2; inset: 0; display: grid; place-items: center; padding: 16px; background: rgb(14 33 72 / 0.5); }
+.petek-card { width: min(280px, 92%); padding: 14px 16px; text-align: center; }
+.petek-card h2 { margin: 0; font-size: 20px; }
+.petek-big { display: block; font-size: 40px; line-height: 1.1; color: var(--text); }
+.petek-stats { margin: 6px 0 12px; color: var(--text-soft); font-size: 12.5px; line-height: 1.5; white-space: pre-line; }
+@media (prefers-reduced-motion: reduce) { .petek-jar i { animation: none; } }
