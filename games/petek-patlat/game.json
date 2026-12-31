@@ -1,0 +1,21 @@
+{
+  "id": "petek-patlat",
+  "kit": 2,
+  "name": { "tr": "Petek Patlat", "en": "Petek Patlat" },
+  "emoji": "🐝",
+  "kind": "solo",
+  "players": { "min": 1, "max": 1 },
+  "about": {
+    "tr": "8×8 petekte blokları yerleştir, satır ve sütunları patlat, seri yap.",
+    "en": "Place blocks on an 8×8 honeycomb, clear rows and columns, and chain combos."
+  },
+  "how": [
+    { "tr": "Tepsideki parçalardan birini sürükleyip tahtaya bırak.", "en": "Drag a piece from the tray onto the board." },
+    { "tr": "Bir satır ya da sütunu tamamen doldur; patlasın.", "en": "Fill a whole row or column and it clears." },
+    { "tr": "Üst üste temizlik seri yapar; bal damlaları nektar kazandırır.", "en": "Clears in a row build a combo; honey drops earn nectar." },
+    { "tr": "İki hat birlikte bomba, üç hat ışın doğurur; kavanoz dolunca Kovan Ateşi başlar.", "en": "Two lines make a bomb, three a beam; a full jar starts Hive Fever." },
+    { "tr": "Hamle kalmayınca tur biter; en yüksek puanı topla.", "en": "The round ends when no piece fits; go for the highest score." }
+  ],
+  "by": "tuxlover72",
+  "table": "paper"
+}
