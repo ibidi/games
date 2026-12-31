@@ -12,6 +12,6 @@
     "build": "kampuse build"
   },
   "dependencies": {
-    "@kampuse/games-kit": "github:kampuseapp/games-kit#519b50af2c77d63a666d122fd6961d7a393f630a"
+    "@kampuse/games-kit": "github:kampuseapp/games-kit#3de430524d10cc174ccc6fd6a7271d94487ae387"
   }
 }
