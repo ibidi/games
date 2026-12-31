@@ -1,0 +1,63 @@
+/* The balls are the same at every hour, as real ones are; each colour is also lighter or darker than the others, for eyes that mix up two. */
+:root { --c0: #d81f33; --c1: #ffc21a; --c2: #21a856; --c3: #1f4fe0; --c4: #ff8cc6; --c5: #eef2fa; }
+.page { display: flex; flex-direction: column; gap: 10px; width: min(100%, 440px); height: 100%; max-height: 620px; }
+.pads { display: grid; flex: 1; grid-template-columns: 1fr 1fr; gap: 9px; min-height: 0; }
+.pad { display: flex; flex-direction: column; align-items: center; gap: 6px; min-width: 0; min-height: 0; padding: 7px 7px 5px; }
+.pad.now { border-color: var(--ink); box-shadow: 0 3px 0 var(--ink), 0 0 0 3px var(--honey); }
+.pad-title { max-width: 100%; overflow: hidden; font: 800 13px/1.2 var(--font-display); text-overflow: ellipsis; white-space: nowrap; }
+
+.ball, .hole, .cover { position: relative; display: grid; flex: none; place-items: center; width: var(--size); height: var(--size); border-radius: 50%; }
+/* A real ball: lit from the upper left, darkest just before the far edge, where a little light comes back from below, and its shadow under it. */
+.ball, .cover {
+  --light: color-mix(in srgb, var(--c) 58%, #fff);
+  --shade: color-mix(in srgb, var(--c) 62%, #0a1030);
+  --edge: color-mix(in srgb, var(--c) 34%, #0a1030);
+  background:
+    radial-gradient(circle at 66% 88%, color-mix(in srgb, var(--light) 62%, transparent), transparent 27%),
+    radial-gradient(circle at 35% 29%, var(--light) 0%, var(--c) 34%, var(--shade) 70%, var(--edge) 96%);
+  box-shadow: 0 calc(var(--size) * 0.1) calc(var(--size) * 0.13) rgb(8 14 40 / 0.45);
+}
+/* The light it shines with: a soft glow, and in it the lamp itself. */
+.ball::before, .cover::before { content: ''; position: absolute; top: 3%; left: 8%; width: 62%; height: 54%; border-radius: 50%; background: radial-gradient(closest-side, rgb(255 255 255 / 0.62), rgb(255 255 255 / 0.22) 52%, transparent); transform: rotate(-32deg); }
+.ball::after { content: ''; position: absolute; top: 14%; left: 23%; width: 25%; height: 16%; border-radius: 50%; background: radial-gradient(closest-side, #fff 45%, rgb(255 255 255 / 0)); transform: rotate(-34deg); }
+/* The hollow it goes in. */
+.hole { transform: scale(0.56); background: radial-gradient(circle at 50% 30%, color-mix(in srgb, var(--press) 72%, #0a1030), var(--press) 72%); }
+[data-c='0'] { --c: var(--c0); }
+[data-c='1'] { --c: var(--c1); --shade: #e08a00; --edge: #9a5200; }
+[data-c='2'] { --c: var(--c2); }
+[data-c='3'] { --c: var(--c3); }
+[data-c='4'] { --c: var(--c4); --shade: #dd4f9b; --edge: #9c2a69; }
+[data-c='5'] { --c: var(--c5); --light: #fff; --shade: #a3afca; --edge: #5f6d92; }
+
+.code { --size: 26px; display: flex; gap: 5px; padding: 4px 7px; border-radius: 999px; background: var(--surface-2); }
+.cover { --c: #33468c; color: #fff; font: 800 14px/1 var(--font-display); }
+.empty .cover { border: 2px dashed var(--muted); background: none; box-shadow: none; }
+.empty .cover::before { display: none; }
+.rows { --rows: 10; --size: min(24px, (100vh - 236px) / var(--rows)); display: grid; flex: 1; grid-template-rows: repeat(var(--rows), minmax(0, 1fr)); width: 100%; min-height: 0; border-top: 2px dashed var(--press); }
+.row { display: flex; align-items: center; justify-content: center; gap: 3px; min-height: 0; border-radius: 9px; }
+.row + .row { border-top: 1px solid var(--press); }
+.row.now { background: var(--surface-2); }
+.row.found { background: var(--mint-soft); }
+.dots { --dot: max(6px, var(--size) / 2 - 3px); display: grid; flex: none; grid-template-columns: repeat(2, var(--dot)); grid-auto-rows: var(--dot); gap: 2px; place-items: center; margin-left: 6px; }
+.dots > * { width: 4px; height: 4px; border-radius: 50%; background: var(--press); }
+.dots > .right { width: var(--dot); height: var(--dot); background: var(--text); }
+.dots > .near { width: var(--dot); height: var(--dot); border: 2px solid var(--text); background: none; }
+.found .dots > .right { background: var(--mint-text); }
+
+.entry { display: flex; flex: none; align-items: center; justify-content: center; gap: 7px; }
+.slots { display: flex; gap: 5px; margin-right: auto; }
+.slot { --size: 32px; display: grid; place-items: center; width: 42px; height: 44px; padding: 0; border: 2px solid var(--ink-fixed); border-radius: 13px; background: rgb(255 255 255 / 0.22); }
+.slot .hole { background: radial-gradient(circle at 50% 30%, rgb(10 16 48 / 0.5), rgb(255 255 255 / 0.3) 75%); }
+.slot.now { box-shadow: 0 0 0 3px var(--honey); }
+.entry .k-btn { border-color: var(--ink-fixed); box-shadow: 0 3px 0 var(--ink-fixed); }
+.entry .k-btn:not(.k-btn-honey) { background: #fff; color: var(--ink-fixed); }
+.side { width: 46px; padding: 0; font-size: 19px; }
+.go { min-width: 80px; }
+.go:not(.k-btn-honey) { opacity: 0.6; }
+.keys { --size: 46px; display: grid; flex: none; grid-template-columns: repeat(6, 1fr); padding-bottom: 3px; }
+.key { display: grid; place-items: center; height: 48px; padding: 0; border: 0; background: none; }
+.key .ball { box-shadow: 0 6px 7px -1px rgb(8 14 40 / 0.55); transition: transform 0.08s; }
+.key:active .ball { transform: translateY(2px) scale(0.93); box-shadow: 0 2px 3px rgb(8 14 40 / 0.6); }
+.over .slot.now { box-shadow: none; }
+.over :is(.entry, .keys) { opacity: 0.45; }
+@media (max-height: 430px) { .keys { --size: 38px; } .key { height: 41px; } .slot { height: 38px; } .entry .k-btn { min-height: 38px; } .rows { --rows: var(--need); --size: min(24px, (100vh - 222px) / var(--rows)); } .later { display: none; } }

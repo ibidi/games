@@ -1,0 +1,17 @@
+{
+  "id": "renk-sifresi",
+  "kit": 2,
+  "name": { "tr": "Renk Şifresi", "en": "Colour Code" },
+  "emoji": "🔐",
+  "kind": "table",
+  "players": { "min": 2, "max": 2 },
+  "turnSeconds": 60,
+  "about": { "tr": "Rakibin gizlediği dört renkli topu önce sen bul.", "en": "Find the four coloured balls they have hidden, before they find yours." },
+  "how": [
+    { "tr": "Dört top seçip gizle, aynı renk birden çok olabilir. Rakibin onları bulmaya çalışacak.", "en": "Pick four balls and hide them; a colour may come more than once. The other player will try to find them." },
+    { "tr": "Her turda ikiniz de tahmin edersiniz. Dolu nokta: bir topun rengi de yeri de doğru.", "en": "Every round you both guess. A full dot: one ball has the right colour in the right place." },
+    { "tr": "Boş halka: rengi var ama yeri başka. Hangi top olduğunu söylemez.", "en": "An empty ring: a right colour in another place. It does not say which ball." },
+    { "tr": "Dördünü de yerinde bilen kazanır. Aynı turda ikiniz de bilirseniz berabere.", "en": "All four in their places wins. If you both do it in the same round, it is a draw." }
+  ],
+  "table": "navy"
+}
