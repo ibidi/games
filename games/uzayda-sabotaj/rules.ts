@@ -1,4 +1,4 @@
-import { defineRules, refuse, type Line } from '@kampuse/games-kit/rules'
+import { defineRules, refuse } from '@kampuse/games-kit/rules'
 
 export const ROOMS = [
   { id: 0, tr: 'Köprü', en: 'Bridge', icon: '🛸', adj: [1, 2], vent: 5 },
@@ -21,6 +21,7 @@ export type State = {
   bodies: number[]
   sabotage: number | null
   sabotageTurns: number
+  killCooldown: number
   meetingCooldown: number
   phase: Phase
   votes: (number | null)[]
@@ -44,14 +45,18 @@ export type Move =
 export type View = {
   myRole: 'impostor' | 'crew' | null
   impostor: number | null
-  positions: number[]
+  /** Room index for visible players, or null when hidden by Fog of War. */
+  positions: (number | null)[]
   alive: boolean[]
   myDoneRooms: number[]
   tasksDone: number
   tasksGoal: number
+  /** Bodies visible in the player's current room (or all on cameras/game over). */
   bodies: number[]
+  camerasActive: boolean
   sabotage: number | null
   sabotageTurns: number
+  killCooldown: number
   meetingCooldown: number
   phase: Phase
   votes: (number | null)[]
@@ -62,20 +67,14 @@ export type View = {
 
 const MAX_ROUNDS = 45
 const SABOTAGE_LIMIT = 5
-
-const SABOTAGE_MSG = [
-  'Sabotage in Bridge! {turns} turns left.',
-  'Sabotage in Cafeteria! {turns} turns left.',
-  'Sabotage in Medbay! {turns} turns left.',
-  'Sabotage in Lab! {turns} turns left.',
-  'Sabotage in Cargo! {turns} turns left.',
-  'Sabotage in Reactor! {turns} turns left.',
-] as const
+const KILL_COOLDOWN_TURNS = 3
 
 function pushEvent(state: State, ev: string) {
   state.lastEvent = ev
-  state.eventLog.push(ev)
-  if (state.eventLog.length > 6) state.eventLog.shift()
+  if (!ev.startsWith('vented:') && !ev.startsWith('moved:')) {
+    state.eventLog.push(ev)
+    if (state.eventLog.length > 6) state.eventLog.shift()
+  }
 }
 
 function aliveSides(alive: boolean[]): number[] {
@@ -122,10 +121,9 @@ function checkEndAfterAction(state: State): boolean {
     return true
   }
   if (state.roundCount >= MAX_ROUNDS) {
-    state.winners =
-      state.tasksDone >= Math.ceil(state.tasksGoal / 2)
-        ? crewSides(state.alive, state.impostor)
-        : [state.impostor]
+    state.winners = state.tasksDone >= Math.ceil(state.tasksGoal / 2)
+      ? crewSides(state.alive, state.impostor)
+      : [state.impostor]
     pushEvent(state, 'time_limit')
     return true
   }
@@ -135,6 +133,7 @@ function checkEndAfterAction(state: State): boolean {
 function advanceActionTurn(state: State, from: number) {
   state.roundCount += 1
   if (state.meetingCooldown > 0) state.meetingCooldown -= 1
+  if (state.killCooldown > 0) state.killCooldown -= 1
   if (state.sabotage !== null) state.sabotageTurns -= 1
   if (checkEndAfterAction(state)) return
   state.next = nextAlive(state.alive, from)
@@ -169,7 +168,7 @@ function legalMovesFor(state: State, side: number): Move[] {
     if (state.sabotage === null && room !== 1) {
       out.push({ kind: 'sabotage' })
     }
-    if (state.roundCount >= 1) {
+    if (state.killCooldown === 0) {
       for (const s of aliveSides(state.alive)) {
         if (s !== side && state.positions[s] === room) {
           out.push({ kind: 'eliminate', target: s })
@@ -196,6 +195,7 @@ export default defineRules<State, Move, View>({
       bodies: [],
       sabotage: null,
       sabotageTurns: 0,
+      killCooldown: 2,
       meetingCooldown: 2,
       phase: 'action',
       votes: Array<number | null>(count).fill(null),
@@ -216,10 +216,7 @@ export default defineRules<State, Move, View>({
     if (state.phase === 'meeting') {
       if (move.kind !== 'vote') return refuse('Meeting in progress: vote now.')
       const target = move.target
-      if (
-        !Number.isInteger(target) ||
-        (target !== -1 && (target < 0 || target >= state.alive.length || !state.alive[target] || target === side))
-      ) {
+      if (!Number.isInteger(target) || (target !== -1 && (target < 0 || target >= state.alive.length || !state.alive[target] || target === side))) {
         return refuse('Invalid vote target.')
       }
       state.votes[side] = target
@@ -261,6 +258,7 @@ export default defineRules<State, Move, View>({
       state.phase = 'action'
       state.votes = Array<number | null>(state.alive.length).fill(null)
       state.meetingCooldown = 3
+      state.killCooldown = 2
       for (const s of aliveSides(state.alive)) {
         state.positions[s] = 1
       }
@@ -325,12 +323,13 @@ export default defineRules<State, Move, View>({
 
     if (move.kind === 'eliminate') {
       if (side !== state.impostor) return refuse('Only the saboteur can eliminate.')
-      if (state.roundCount < 1) return refuse('Wait for round 1.')
+      if (state.killCooldown > 0) return refuse('Wait for cooldown.')
       const target = move.target
       if (!Number.isInteger(target) || target === side || !state.alive[target] || state.positions[target] !== room) {
         return refuse('Target is not in this room.')
       }
       state.alive[target] = false
+      state.killCooldown = KILL_COOLDOWN_TURNS
       if (!state.bodies.includes(room)) state.bodies.push(room)
       pushEvent(state, `eliminated:${target}:${room}`)
       advanceActionTurn(state, side)
@@ -356,122 +355,85 @@ export default defineRules<State, Move, View>({
 
   moves: legalMovesFor,
 
+  scores: (state) => state.alive.map((a) => (a ? 1 : 0)),
+
+  say(state, side) {
+    if (state.phase === 'meeting') return 'Meeting in progress: vote now.'
+    if (state.sabotage !== null) {
+      return 'Fix the sabotage! {n} turns left.'.replace('{n}', String(state.sabotageTurns))
+    }
+    if (side === state.impostor) return 'Blend in and eliminate the crew.'
+    return 'Finish tasks and find the saboteur.'
+  },
+
+  bot(state, side, _level, ctx) {
+    const legal = legalMovesFor(state, side)
+    if (legal.length === 0) return { kind: 'go', room: 1 }
+    if (state.phase === 'meeting') {
+      return legal[Math.floor(ctx.random() * legal.length)]
+    }
+    const fix = legal.find((m) => m.kind === 'fix')
+    if (fix) return fix
+    const report = legal.find((m) => m.kind === 'report')
+    if (report && state.bodies.includes(state.positions[side])) return report
+    if (side === state.impostor) {
+      const elim = legal.find((m) => m.kind === 'eliminate')
+      if (elim) return elim
+    }
+    const task = legal.find((m) => m.kind === 'task')
+    if (task) return task
+    return legal[Math.floor(ctx.random() * legal.length)]
+  },
+
   view(state, side) {
-    const myRole = side === null ? null : side === state.impostor ? 'impostor' : 'crew'
+    const myRole =
+      side === null
+        ? null
+        : side === state.impostor
+          ? 'impostor'
+          : 'crew'
+    const myRoom = side !== null ? state.positions[side] : null
+    const camerasActive = side !== null && state.alive[side] && myRoom === 0
+    const seeAll = state.winners !== null || side === null || camerasActive
+
+    const positions = state.positions.map((r, s) => {
+      if (seeAll) return r
+      if (s === side || r === myRoom) return r
+      return null
+    })
+
+    const bodies = seeAll
+      ? state.bodies
+      : state.bodies.filter((b) => b === myRoom)
+
+    const publicLast =
+      state.lastEvent.startsWith('vented:') || state.lastEvent.startsWith('moved:')
+        ? ''
+        : state.lastEvent
+
     return {
       myRole,
       impostor: state.winners !== null ? state.impostor : null,
-      positions: state.positions,
+      positions,
       alive: state.alive,
       myDoneRooms: side === null ? [] : state.doneTasks[side] ?? [],
       tasksDone: state.tasksDone,
       tasksGoal: state.tasksGoal,
-      bodies: state.bodies,
+      bodies,
+      camerasActive,
       sabotage: state.sabotage,
       sabotageTurns: state.sabotageTurns,
+      killCooldown: side === state.impostor ? state.killCooldown : 0,
       meetingCooldown: state.meetingCooldown,
       phase: state.phase,
       votes: state.votes,
       roundCount: state.roundCount,
-      lastEvent: state.lastEvent.startsWith('vented:') ? '' : state.lastEvent,
-      eventLog: state.eventLog.filter((e) => !e.startsWith('vented:')),
+      lastEvent: publicLast,
+      eventLog: state.eventLog,
     }
   },
 
   result: (state) => (state.winners ? { winners: state.winners } : null),
-
-  scores: (state) => state.alive.map((a) => (a ? null : '✕')),
-
-  say(state, side): Line | null {
-    if (state.sabotage !== null) {
-      return { text: SABOTAGE_MSG[state.sabotage] ?? SABOTAGE_MSG[0], vars: { turns: state.sabotageTurns } }
-    }
-    if (state.phase === 'meeting') {
-      return 'Emergency meeting: vote out the saboteur or skip.'
-    }
-    if (side === null) {
-      return { text: '{done} / {goal} tasks done.', vars: { done: state.tasksDone, goal: state.tasksGoal } }
-    }
-    if (!state.alive[side]) return 'You are eliminated.'
-    if (side === state.impostor) return 'Blend in and eliminate the crew.'
-    return {
-      text: 'Find the saboteur and finish {n} tasks.',
-      vars: { n: Math.max(0, state.tasksGoal - state.tasksDone) },
-    }
-  },
-
-  bot(state, side, level, ctx) {
-    const legal = legalMovesFor(state, side)
-    if (legal.length === 0) return null
-
-    const isImp = side === state.impostor
-
-    if (state.phase === 'meeting') {
-      const votes = legal.filter((m): m is { kind: 'vote'; target: number } => m.kind === 'vote')
-      const targets = votes.filter((m) => m.target !== -1)
-      if (targets.length === 0) return { kind: 'vote', target: -1 }
-      if (level === 'low') return votes[Math.floor(ctx.random() * votes.length)]
-      if (isImp) return targets[Math.floor(ctx.random() * targets.length)]
-      if (ctx.random() < 0.5) return { kind: 'vote', target: -1 }
-      return targets[Math.floor(ctx.random() * targets.length)]
-    }
-
-    if (isImp) {
-      const elim = legal.filter((m): m is { kind: 'eliminate'; target: number } => m.kind === 'eliminate')
-      if (elim.length > 0 && (level !== 'low' || ctx.random() < 0.7)) {
-        return elim[Math.floor(ctx.random() * elim.length)]
-      }
-      const room = state.positions[side]
-      const vent = legal.find((m) => m.kind === 'vent')
-      if (vent && (state.bodies.includes(room) || (level !== 'low' && ctx.random() < 0.3))) {
-        return vent
-      }
-      const sab = legal.find((m) => m.kind === 'sabotage')
-      if (sab && ctx.random() < (level === 'high' ? 0.45 : 0.3)) {
-        return sab
-      }
-      const fakeTask = legal.find((m) => m.kind === 'task')
-      if (fakeTask && ctx.random() < 0.35) {
-        return fakeTask
-      }
-      const goMoves = legal.filter((m): m is { kind: 'go'; room: number } => m.kind === 'go')
-      if (goMoves.length > 0) {
-        if (level !== 'low') {
-          const hunt = goMoves.filter((m) =>
-            state.alive.some((a, s) => a && s !== side && state.positions[s] === m.room),
-          )
-          if (hunt.length > 0) return hunt[Math.floor(ctx.random() * hunt.length)]
-        }
-        return goMoves[Math.floor(ctx.random() * goMoves.length)]
-      }
-      return legal[Math.floor(ctx.random() * legal.length)]
-    }
-
-    // Crew bot: never reads state.impostor
-    const report = legal.find((m) => m.kind === 'report')
-    if (report && state.bodies.includes(state.positions[side])) return report
-
-    const fix = legal.find((m) => m.kind === 'fix')
-    if (fix) return fix
-
-    const task = legal.find((m) => m.kind === 'task')
-    if (task) return task
-
-    const goMoves = legal.filter((m): m is { kind: 'go'; room: number } => m.kind === 'go')
-    if (goMoves.length > 0) {
-      if (state.sabotage !== null && level !== 'low') {
-        const direct = goMoves.find((m) => m.room === state.sabotage)
-        if (direct) return direct
-        const closer = goMoves.filter((m) => (ROOMS[m.room].adj as readonly number[]).includes(state.sabotage!))
-        if (closer.length > 0) return closer[Math.floor(ctx.random() * closer.length)]
-      }
-      const todo = goMoves.filter((m) => m.room !== 1 && !state.doneTasks[side].includes(m.room))
-      if (todo.length > 0) return todo[Math.floor(ctx.random() * todo.length)]
-      return goMoves[Math.floor(ctx.random() * goMoves.length)]
-    }
-
-    return legal[Math.floor(ctx.random() * legal.length)]
-  },
 
   timeout(state, side, ctx) {
     if (state.winners !== null) return state
@@ -485,6 +447,7 @@ export default defineRules<State, Move, View>({
         state.phase = 'action'
         state.votes = Array<number | null>(state.alive.length).fill(null)
         state.meetingCooldown = 3
+        state.killCooldown = 2
         pushEvent(state, 'vote_skip')
         for (const s of active) state.positions[s] = 1
         state.next = active[0]
