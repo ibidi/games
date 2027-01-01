@@ -92,6 +92,18 @@ test('saboteur can vent between connected vent rooms without exposing vent in pu
   assert.ok(!game.view(null).eventLog.some((e) => e.startsWith('vented:')))
 })
 
+test('fog of war hides players in other rooms unless on Bridge cameras', () => {
+  const game = startGame(rules, { players: 3, seed: 7 })
+  // Move side 0 to Köprü (0) -> camerasActive is true, sees everyone
+  assert.deepEqual(game.move(0, { kind: 'go', room: 0 }), { ok: true })
+  assert.equal(game.view(0).camerasActive, true)
+  assert.equal(game.view(0).positions[1], 1)
+
+  // Side 1 is in Kafeterya (1) -> cannot see side 0 in Köprü (0)
+  assert.equal(game.view(1).camerasActive, false)
+  assert.equal(game.view(1).positions[0], null)
+})
+
 test('leaving ends game if impostor leaves', () => {
   const game = startGame(rules, { players: 3, seed: 9 })
   const imp = game.state.impostor

@@ -98,7 +98,61 @@ function formatEvent(ev: string): string {
   return ''
 }
 
-function openMiniTask() {
+function openMiniTask(roomId: number) {
+  if (roomId === 2 || roomId === 3) {
+    miniTitle.textContent = `🧬 ${kampuse.t('Bio-Scan')}`
+    miniSub.textContent = kampuse.t('Match the glowing DNA')
+    const icons = ['🔬', '🧬', '💊'].sort(() => Math.random() - 0.5)
+    const buttons: HTMLButtonElement[] = []
+    for (const ic of icons) {
+      const b = el('button', 'k-btn mini-btn', ic)
+      b.type = 'button'
+      b.addEventListener('click', () => {
+        if (ic === '🧬') {
+          b.classList.add('done')
+          miniModal.hidden = true
+          kampuse.sound('good')
+          kampuse.move({ kind: 'task' })
+        } else {
+          kampuse.sound('bad')
+        }
+      })
+      buttons.push(b)
+    }
+    miniGrid.replaceChildren(...buttons)
+    miniModal.hidden = false
+    return
+  }
+
+  if (roomId === 4) {
+    miniTitle.textContent = `🔌 ${kampuse.t('Power Switches')}`
+    miniSub.textContent = kampuse.t('Flip all switches ON')
+    let remaining = 3
+    const buttons: HTMLButtonElement[] = []
+    for (let i = 0; i < 3; i++) {
+      const b = el('button', 'k-btn mini-btn', kampuse.t('OFF'))
+      b.type = 'button'
+      b.addEventListener('click', () => {
+        if (b.classList.contains('done')) return
+        b.classList.add('done')
+        b.textContent = kampuse.t('ON')
+        kampuse.sound('tap')
+        remaining--
+        if (remaining === 0) {
+          miniModal.hidden = true
+          kampuse.sound('good')
+          kampuse.move({ kind: 'task' })
+        }
+      })
+      buttons.push(b)
+    }
+    miniGrid.replaceChildren(...buttons)
+    miniModal.hidden = false
+    return
+  }
+
+  miniTitle.textContent = `🛠️ ${kampuse.t('System Calibration')}`
+  miniSub.textContent = kampuse.t('Tap 1 → 2 → 3 in order')
   const nums = [1, 2, 3].sort(() => Math.random() - 0.5)
   let nextNum = 1
   const buttons: HTMLButtonElement[] = []
@@ -199,6 +253,9 @@ function draw(turn: Turn<View> | null) {
       room: roomName(v.sabotage),
       turns: v.sabotageTurns,
     })}`
+  } else if (v.camerasActive && !turn.over) {
+    alertBanner.hidden = false
+    alertBanner.textContent = `📹 ${kampuse.t('Cameras active')}`
   } else {
     alertBanner.hidden = true
   }
@@ -224,8 +281,9 @@ function draw(turn: Turn<View> | null) {
     const isSab = v.sabotage === r.id
     const hasBody = v.bodies.includes(r.id)
     const taskDoneHere = r.id === 1 || v.myDoneRooms.includes(r.id)
+    const inFog = !kampuse.watching && !turn.over && v.phase === 'action' && !v.camerasActive && !isHere
 
-    btn.className = `room${isHere ? ' here' : ''}${canGo ? ' adj' : ''}${isSab ? ' sabotaged' : ''}`
+    btn.className = `room${isHere ? ' here' : ''}${canGo ? ' adj' : ''}${isSab ? ' sabotaged' : ''}${inFog ? ' fog' : ''}`
     btn.disabled = !canGo
 
     const head = el('div', 'room-head')
@@ -332,7 +390,7 @@ function draw(turn: Turn<View> | null) {
               kampuse.sound('tap')
               kampuse.move({ kind: 'task' })
             } else {
-              openMiniTask()
+              openMiniTask(myRoom)
             }
           },
         ),
@@ -376,11 +434,15 @@ function draw(turn: Turn<View> | null) {
           (p) => p.side !== mySide && v.alive[p.side] && v.positions[p.side] === myRoom,
         )
         for (const t of targets) {
+          const cd = v.killCooldown
+          const label = cd > 0
+            ? `🗡️ ${kampuse.t('Eliminate: {name}', { name: t.name })} (${cd})`
+            : `🗡️ ${kampuse.t('Eliminate: {name}', { name: t.name })}`
           actionButtons.push(
             makeActionBtn(
-              `🗡️ ${kampuse.t('Eliminate: {name}', { name: t.name })}`,
+              label,
               'danger',
-              !mine || v.roundCount < 1,
+              !mine || cd > 0,
               'eliminate',
               () => {
                 kampuse.sound('bad')

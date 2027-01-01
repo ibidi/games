@@ -163,6 +163,10 @@
   background: var(--alert-soft);
 }
 
+.room.fog {
+  opacity: 0.78;
+}
+
 .room-head {
   display: flex;
   align-items: center;

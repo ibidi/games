@@ -12,6 +12,7 @@ function makeState(over: Partial<State> = {}): State {
     bodies: [],
     sabotage: null,
     sabotageTurns: 0,
+    killCooldown: 0,
     meetingCooldown: 2,
     phase: 'action',
     votes: [null, null, null],
